@@ -1,27 +1,36 @@
 ---
-description: "让 Pi、Codex 或 Claude Code 登录同一个工作区，完成一次只读查询。"
+description: "让 Claude Code、Codex 这类 AI 助手用 bupt。"
 ---
 
-# AI agent：登录与查询
+# 给 AI agent 用
 
-这里说的 AI agent 是代你执行 shell 命令的助手，用的还是同一份 bupt 程序和配置。手机上的身份确认、是否授权计费，始终由你自己决定。先按[快速开始](README.md)装好、设置工作区；纯命令行环境也可以用 `bupt init` 单独设置本机控制器。
+这里说的 agent 是 Claude Code、Codex、Pi 这类帮你敲命令的 AI 助手。它用的是同一个 `bupt`，但登录仍然要你本人扫码——AI 没法替你决定花钱的事。
 
-## 把二维码交给用户
+先按[安装与登录](README.md)把 bupt 装好。纯命令行环境也可以用 `bupt init` 设置。
 
-让助手运行 `bupt login --agent`，每次调用只返回当前一步的 JSON，助手照着返回内容往下走：
+## 登录
 
-1. 看到 `qr_file` 时，把 PNG 或对应的文件路径展示给用户——它在运行 bupt 的那台机器上。远程终端可以用 `bupt auth poll --agent --output table` 显示字符码，本机有桌面环境的话用 `--open` 直接打开图片。
-2. 按 `poll_after_ms` 给的毫秒间隔运行 `bupt auth poll --agent`，继续用原来的控制器和 profile。图片路径变了就展示下一张码，等用户扫码期间不用重新发起登录。
-3. 同时看到 `stage=complete` 和 `state=authenticated`，才算登录完成，可以进入业务查询。码过期了就重新登录；学校要求接管已有会话时，这个决定交给账号本人。
-
-## 做一次只读查询
-
-可直接给助手一个任务：「列出我能用的模型 ID。」对应的命令只有一行：
+让 agent 运行：
 
 ```sh
-bupt api model --output id
+bupt login --agent
 ```
 
-每行是一个模型 ID。查算力实例就运行 `bupt compute instance --json`。想知道还有哪些命令，先看 `bupt help --all --json` 的命令索引，再用 `bupt help compute job run --json` 查某条命令的选项。
+返回 JSON。agent 按内容往下走：
 
-要是打算让助手提交长作业，先核对好时限和费用授权，再让它把回执保存下来。连接断掉或者结果不明时怎么处理，见[常见问题](troubleshooting.md#终端断开任务还在吗)。
+1. 看到 `qr_file`：把这个 PNG 展示给你扫。远程终端没法显图的话，用 `bupt auth poll --agent --output table` 显示字符二维码，本机有桌面可以加 `--open` 直接打开图片。
+2. 按 `poll_after_ms` 给的间隔跑 `bupt auth poll --agent`，轮询状态。图片路径变了就展示新的码。
+3. 同时出现 `stage=complete` 和 `state=authenticated` 才算登录成功。码过期就重新 `bupt login --agent`。
+
+## 查东西
+
+登录后 agent 可以直接跑这些：
+
+```sh
+bupt api model --output id          # 列模型 ID，每行一个
+bupt compute instance --json        # 列算力实例
+bupt help --all --json              # 命令索引
+bupt help compute job run --json    # 某条命令的详细用法
+```
+
+涉及花钱的操作（创建实例、提交作业），让 agent 先用 `--dry-run` 报价，你确认后再执行。连接断了或结果不明，看[常见问题](troubleshooting.md#终端断开了怎么办)。
