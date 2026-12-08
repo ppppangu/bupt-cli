@@ -1,6 +1,6 @@
 # bupt 使用手册
 
-第一次使用请从[安装与登录指南](guide/README.md)开始。本手册供查阅完整命令、运行策略和控制器配置。中继示例里的 `./dist/bupt-linux-amd64` 是源码构建路径。使用离线安装包时，选择解压目录下 `bin/` 中与服务器架构对应的程序。
+第一次使用请从[安装与登录指南](guide/quickstart/install.md)开始。本手册供查阅完整命令、运行策略和控制器配置。中继示例里的 `./dist/bupt-linux-amd64` 是源码构建路径。使用离线安装包时，选择解压目录下 `bin/` 中与服务器架构对应的程序。
 
 ## 从总览开始
 
@@ -298,14 +298,14 @@ bupt compute instance wait experiment
 bupt ssh experiment
 ```
 
-将 `RATE` 换成核对后接受的日价上限（积分/天）。交互创建会展示规格、学校估价、计费提示与到期处理并要求确认。未配置运行上限时会询问时长。脚本通过参数、配置或预设提供运行上限，并显式授权估算日价。控制器提交前重新估价。学校未公布确切计费起点时，按预留建立或保留存储时就可能计费理解，结算以学校账单为准。`--allocate-only` 会申请实例及其所需的预留，到分配完成为止。准备使用时执行 `compute instance start INSTANCE`，这会沿用该分配的托管截止时间。批准和排队状态会出现在详情和 TUI 进度中。
+将 `RATE` 换成核对后接受的日价上限（积分/天）。交互创建会展示规格、学校估价、计费提示与到期处理并要求确认。未配置运行上限时会询问时长。脚本通过参数、配置或预设提供运行上限，并显式授权估算日价。控制器提交前重新估价。按学校裸算力手册，容器或虚拟机的计算资源从分配到释放计费。`--allocate-only` 会申请实例及其所需的预留，到分配完成为止。准备使用时执行 `compute instance start INSTANCE`，这会沿用该分配的托管截止时间。批准和排队状态会出现在详情和 TUI 进度中。[平台计费与存储详单](guide/guide/billing.md)
 
 | 命令 | 影响 |
 | --- | --- |
 | `compute instance start INSTANCE` | 启动已有停机实例并准备 SSH。如果算力已归还，先用 `restore` 重新分配。 |
 | `compute instance restart INSTANCE` | 温和停机后启动同一实例，沿用当前托管截止。非托管实例需提供有限运行上限。先处理正在运行的托管作业。 |
-| `compute instance stop INSTANCE` | 中断运行，保留实例磁盘及计算预留。预留和存储仍可能计费。 |
-| `compute instance release INSTANCE` | 归还停机实例预留的 GPU、CPU 和内存，按学校回收策略保留实例磁盘，存储仍可能计费。 |
+| `compute instance stop INSTANCE` | 中断运行，保留实例磁盘及计算预留。计算预留继续计费。 |
+| `compute instance release INSTANCE` | 归还停机实例预留的 GPU、CPU 和内存，结束计算计费。实例和磁盘进入回收站，块存储继续出详单。 |
 | `compute instance restore INSTANCE` | 为已有实例重新分配算力，保留原磁盘。确认学校日价后提交，分配完成后再启动。脚本以 `--max-points-per-day RATE` 授权日价。 |
 | `compute instance delete INSTANCE --confirm INSTANCE_ID` | 永久删除已停机并释放的实例及实例磁盘。独立存储空间由 `compute storage` 管理。 |
 | `compute instance cancel-queue INSTANCE` | 撤回排队的启动或预留申请。 |

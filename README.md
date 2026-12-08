@@ -32,7 +32,7 @@ bupt tui
 | 查自己的实例和运行状态 | `bupt compute instance` |
 | 查最近 7 天的模型用量和算力账单 | `bupt usage --days 7` |
 
-在脚本里运行 `bupt api model --output id`，每行返回一个模型 ID。Pi、Codex 和 Claude Code 用 `bupt login --agent` 获取扫码图片。[Agent 登录](docs/guide/agents.md) · [脚本输出与退出码](docs/usage.md#脚本契约与命令迁移) · [GPU 实例与作业](docs/guide/gpu.md)
+在脚本里运行 `bupt api model --output id`，每行返回一个模型 ID。Pi、Codex 和 Claude Code 用 `bupt login --agent` 获取扫码图片。[Agent 登录](docs/guide/scenarios/ai-agent.md) · [脚本输出与退出码](docs/usage.md#脚本契约与命令迁移) · [GPU 实例与作业](docs/guide/quickstart/first-gpu.md)
 
 ## 从申请 GPU 到连接 SSH
 
@@ -73,6 +73,6 @@ flowchart LR
 **联系邮箱** [meidici911@gmail.com](mailto:meidici911@gmail.com)
 <!-- feedback-contact:end -->
 
-请附上出错的命令、发生时间和错误信息。可用 `bupt feedback --template` 生成反馈正文，或在工作台选择「帮助与反馈」。发送前请移除密码、完整 API Key、令牌和私钥。[详细手册](docs/usage.md) · [常见问题](docs/guide/troubleshooting.md)
+请附上出错的命令、发生时间和错误信息。可用 `bupt feedback --template` 生成反馈正文，或在工作台选择「帮助与反馈」。发送前请移除密码、完整 API Key、令牌和私钥。[详细手册](docs/usage.md) · [常见问题](docs/guide/faq.md)
 
 bupt 是第三方工具，与学校及「人人有算力」平台无隶属或委托关系。请使用自己的账号和配额，遵守平台规定。登录会话和 API Key 加密保存在所选控制器上，计费、审批和权限由学校管理部门处理。
