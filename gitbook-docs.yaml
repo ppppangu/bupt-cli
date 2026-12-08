@@ -10,10 +10,3 @@ site:
       content:
         directory: ./docs/guide
         language: zh
-    - type: space
-      key: documentation
-      title: Documentation
-      path: documentation
-      draft: true
-      content:
-        directory: null

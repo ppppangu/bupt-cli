@@ -2,35 +2,3 @@ root: ./
 structure:
   readme: README.md
   summary: SUMMARY.md
-redirects:
-  an-zhuang-bing-deng-lu-bupt: quickstart/install.md
-  mu-lu: README.md
-  zai-ai-agent-zhong-shi-yong-bupt: scenarios/ai-agent.md
-  shen-qing-gpu-bing-lian-jie-ssh: quickstart/first-gpu.md
-  shi-yong-mo-xing-bing-sheng-cheng-diao-yong-dai-ma: quickstart/first-model.md
-  shang-chuan-wen-jian-bing-yun-xing-hou-tai-zuo-ye: guide/compute/jobs.md
-  jie-jue-chang-jian-wen-ti: faq.md
-  cha-kan-yuehe-zhang-dan: guide/billing.md
-  models: quickstart/first-model.md
-  gpu: quickstart/first-gpu.md
-  agents: scenarios/ai-agent.md
-  usage: guide/billing.md
-  troubleshooting: faq.md
-  jobs: guide/compute/jobs.md
-  concepts: reference/glossary.md
-  concepts/resources: README.md
-  concepts/access: about/privacy.md
-  tasks/model-code: guide/api/chat.md
-  tasks/release: guide/compute/release.md
-  tasks/receipts: reference/errors.md
-  he-xin-gai-nian/resources: README.md
-  he-xin-gai-nian/access: about/privacy.md
-  cao-zuo-zhi-nan/models: quickstart/first-model.md
-  cao-zuo-zhi-nan/models/model-code: guide/api/chat.md
-  cao-zuo-zhi-nan/gpu: quickstart/first-gpu.md
-  cao-zuo-zhi-nan/gpu/jobs: guide/compute/jobs.md
-  cao-zuo-zhi-nan/gpu/release: guide/compute/release.md
-  cao-zuo-zhi-nan/agents: scenarios/ai-agent.md
-  cao-zuo-zhi-nan/agents/receipts: reference/errors.md
-  can-kao-yu-pai-cuo/usage: guide/billing.md
-  can-kao-yu-pai-cuo/troubleshooting: faq.md

@@ -1,27 +1,43 @@
-# bupt 是什么
+# 概览与工作原理
 
-bupt 让北邮师生在终端里用校园账号调模型、申请 GPU、连接服务器和查账单。运行 `bupt tui` 打开工作台。学校会话有效时，可以接着上次的工作继续操作。
+`bupt` 是面向北京邮电大学「人人有算力」平台的终端工具与全屏工作台。用一套校园登录会话，你可以在终端里直接调用大模型 API、申请并连接 GPU 实例、提交后台训练作业以及核对余额和账单。
 
-![工作台首页，R 进入模型 API，S 进入裸算力服务器，U 查看余额与用量](.gitbook/assets/workbench.png)
+运行 `bupt tui` 即可进入全屏工作台；习惯命令行的用户也可以通过 `bupt` 子命令完成全部操作。
 
-## 选一条路线开始
+![工作台首页：按 R 进入模型 API，S 进入裸算力服务器，U 查看余额与用量（顶栏中的 — 表示数值尚未载入或未知，真实零值会显示为 0）](.gitbook/assets/workbench.png)
 
-| 你想做什么 | 从这里开始 |
-| --- | --- |
-| 第一次使用，用手机登录学校账号 | [安装与登录](quickstart/install.md) |
-| 问模型一个问题，把回答打印在自己的 Python 程序里 | [5 分钟调通模型](quickstart/first-model.md) |
-| 在远程 GPU 上运行自己的代码 | [5 分钟跑通 GPU](quickstart/first-gpu.md) |
-| 让 Claude Code、Codex 等助手提交实验并跟踪结果 | [让 AI 助手帮你管服务器](scenarios/ai-agent.md) |
-| 已经会用 SSH，想查一条命令 | [命令速查](reference/commands.md) |
+## 平台上能做什么
 
-## 平台上有什么
+| 业务模块 | 适合做什么 | 计费方式 | 入口 |
+| --- | --- | --- | --- |
+| **模型 API** | 对话问答、向量检索（Embedding）、结果重排（Rerank），以及接入 Cursor、Cherry Studio 等客户端 | 按模型公布的输入/输出 Token 单价，从**模型积分**扣减 | 工作台按 **R**，或 `bupt api` |
+| **GPU 裸算力** | 模型训练、微调及自定义软件环境实验；支持 SSH、端口转发、传文件与后台作业 | 从分配计算资源起到归还预留止，从**裸算力积分**扣减 | 工作台按 **S**，或 `bupt compute` |
+| **账单与用量** | 查看模型余额、周期扣费、Token 趋势与实例计量详单 | 只读查询，不扣费 | 工作台按 **U**，或 `bupt usage` |
 
-**模型 API** 适合聊天、问答和检索。学校运行模型，你用 API Key 发送请求，按模型公布的输入、输出 token 价格结算。首页按 **R** 选模型、管理 Key、试发请求。
+## 30 秒看懂工作原理
 
-**GPU 实例** 适合训练和需要自选软件环境的实验。你按模板申请机器，通过 SSH 上传、运行自己的代码。计算资源从分配起计费，到归还时结束。首页按 **S** 管理实例，按 **U** 核对用量和余额。[账单与余额](guide/billing.md)
+与普通单次请求型 CLI 不同，`bupt` 由**前台客户端**（命令行或 TUI 工作台）和一个轻量后台程序——**控制器（agent）**协同工作：
 
-在校外连接实例，需要可达的 SSH 地址或已配置的中继。首次登录、日价确认、后台作业和文件传输都有对应的终端命令。[连接与传文件](guide/compute/connect.md)
+```mermaid
+flowchart LR
+    CLI["命令行 bupt"] --> C["控制器 agent"]
+    TUI["全屏工作台 bupt tui"] --> C
+    C --> P["学校平台：模型门户 / 裸算力"]
+    C -->|"SSH / SFTP"| I["GPU 实例"]
+```
+
+* **统一保管登录态与密钥**：默认安装在你自己的电脑上（本机控制器），加密保存学校会话与托管 API Key，重开终端即可接着操作。
+* **跨终端托管任务与自动释放**：后台作业提交后由控制器持续跟踪状态，并在到期或作业结束时按你核对过的策略自动停机、归还算力，避免忘关实例持续扣费。
+* **支持远程部署**：需要电脑关机后继续托管或校外稳定连 SSH 时，也可以把控制器或 SSH 中继部署到自己的 Linux 服务器（见[脚本、CI 与远程控制器](advanced/automation.md)）。
+
+## 选择你的入口
+
+* **第一次使用，从零开始**：按顺序读完本板块即可——先看[开始前：额度与网络](getting-started/prerequisites.md)，再完成[安装与登录](getting-started/install.md)。
+* **熟悉 OpenAI API，想立刻调模型**：直接跳到[API Key 管理](api/keys.md)、[对话补全（Chat）](api/chat.md)或[接入第三方客户端](api/integrations.md)。
+* **熟悉 Linux / SSH，想立刻开 GPU**：直接跳到[创建、预设与释放恢复](compute/instances.md)和[连接、端口转发与文件传输](compute/connect-and-files.md)。
+* **让 Claude Code / Codex 帮你管服务器**：直接看[让 AI 助手操作 bupt](advanced/ai-agent.md)。
+* **已安装，只想查一条命令或报错**：直接查[命令速查](reference/commands.md)或[错误码与断线恢复](reference/errors.md)。
 
 {% hint style="info" %}
-bupt 由个人维护。学校负责账号、审批、配额和结算。登录会话和密钥保存在你选择的控制器上。[个人项目与隐私](about/privacy.md)
+`bupt` 是由个人维护的开源第三方工具，与北京邮电大学及「人人有算力」平台无隶属或委托关系。账号权限、价格、配额和结算均由学校平台负责。凭据与隐私细节见[数据隐私、更新与卸载](account/privacy.md)。
 {% endhint %}

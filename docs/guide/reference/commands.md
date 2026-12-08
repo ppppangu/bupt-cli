@@ -1,72 +1,81 @@
 # 命令速查
 
-想打开工作台就运行 `bupt tui`。想查某条命令接受哪些参数，运行 `bupt help` 加完整命令路径，例如 `bupt help compute instance create --json`。下表的 `NAME`、`KEY_ID`、`SPEC_ID`、`RATE` 和 `JOB_ID` 都要换成自己的值。
+打开全屏工作台运行 `bupt tui`（也可直达 `bupt tui api` 或 `bupt tui compute`）。查看任意子命令的准确参数运行 `bupt help <命令路径> --json`，例如 `bupt help compute instance create --json`。
 
-## 安装、认证与反馈
+> 开启终端自动补全可加载 `bupt completion zsh`、`bupt completion bash` 或 `bupt completion fish` 生成的脚本。
+
+## 安装、登录与维护
 
 | 命令 | 用途 |
 | --- | --- |
-| `bupt --version` | 查看客户端版本 |
-| `bupt init` | 初始化当前工作区和控制器 |
-| `bupt login` / `bupt logout` | 登录学校账号或退出当前会话 |
-| `bupt login --agent` / `bupt auth poll --agent` | 获取扫码步骤、轮询登录进度 |
-| `bupt auth status` / `bupt agent status` | 查学校认证或控制器状态 |
-| `bupt doctor --report` / `bupt feedback --template` | 生成脱敏诊断或反馈正文 |
+| `bupt --version` / `bupt init` | 查看版本、初始化工作区并启动控制器 |
+| `bupt login` / `bupt logout` | 扫码登录（加 `--sso-password` 用账号密码）或退出当前会话 |
+| `bupt login --agent` / `bupt auth poll --agent` | AI 助手专用的扫码步骤与进度轮询 |
+| `bupt auth status` / `bupt agent status` | 检查学校认证与控制器运行状态 |
+| `bupt auth confirm --take-over` | 显式确认接管学校提示的另一处 WebVPN 会话 |
+| `bupt agreement` | 查看学校服务协议（`agreement accept ID --confirm ID` 确认） |
+| `bupt doctor --report` / `bupt feedback --template` | 生成脱敏诊断报告或问题反馈模板 |
 
 ## 模型 API
 
 | 命令 | 用途 |
 | --- | --- |
-| `bupt tui api` | 打开模型工作台 |
-| `bupt api model` / `bupt api model show MODEL_ID` | 查目录、单个模型的类型和价格 |
-| `bupt api guide` | 查门户公布的 Base URL |
-| `bupt api key create NAME --model MODEL_ID` | 创建限定模型的 Key |
-| `bupt api key` / `bupt api key show KEY_ID` | 查 Key ID、启用状态和授权 |
-| `bupt api key export KEY_ID --file PATH` | 把完整 Key 导出到新文件 |
-| `bupt api key disable KEY_ID` | 停用一把 Key |
-| `bupt api model example MODEL_ID --format python` | 生成示例 |
-| `bupt api model invoke MODEL_ID --key KEY_ID --text '你好'` | 实际发送一次对话请求 |
+| `bupt tui api` | 打开模型工作台（目录、Key、在线调试与代码生成） |
+| `bupt api model` / `bupt api model show MODEL_ID` | 查看模型列表、类型、上下文与单价 |
+| `bupt api guide` | 查看学校模型网关 Base URL |
+| `bupt api key create NAME --model MODEL_ID` | 创建限定模型范围的 API Key |
+| `bupt api key` / `bupt api key show KEY_ID` | 查看 Key ID、启用状态、模型范围与保管状态 |
+| `bupt api key export KEY_ID --file PATH` | 导出完整 API Key 到 `0600` 私有新文件（`-` 输出到管道） |
+| `bupt api key disable KEY_ID` / `enable KEY_ID` | 临时停用或恢复 Key |
+| `bupt api key delete KEY_ID --confirm KEY_ID` | 永久删除 Key |
+| `bupt api model invoke MODEL_ID --key KEY_ID --text '...'` | 直接发送模型请求（向量可多传 `--text`，重排用 `--query`/`--document`） |
+| `bupt api model example MODEL_ID --format python` | 生成不扣费的调用示例（`python`/`curl`/`json`/`bupt`） |
 
-## GPU 实例与作业
-
-| 命令 | 用途 |
-| --- | --- |
-| `bupt tui compute` / `bupt compute catalog` / `bupt compute quota` | 打开算力工作台、查规格、查配额 |
-| `bupt compute instance create NAME --spec SPEC_ID --max-runtime 1h --dry-run` | 创建前核价。正式提交的费用授权见[创建实例](../guide/compute/create.md) |
-| `bupt compute instance` / `bupt compute instance show NAME` | 查看实例列表或详情 |
-| `bupt compute instance wait NAME` | 等到 SSH 可用 |
-| `bupt compute instance wait --operation OPERATION_ID` | 按本次操作的回执续等 |
-| `bupt auth access` / `bupt compute instance prepare-ssh NAME` | 补实例终端密码，或为已运行的实例准备 SSH |
-| `bupt ssh NAME` / `bupt exec NAME -- nvidia-smi` | 进入远端终端，或执行一条命令 |
-| `bupt cp SRC DST` / `bupt cp -r SRC DST` | 传文件或目录，一端写 `NAME:路径` |
-| `bupt compute job run --instance NAME --detach --output id -- python3 train.py` | 提交后台作业并返回作业 ID |
-| `bupt compute job ls` / `bupt compute job show JOB_ID` | 找回作业 ID、检查状态 |
-| `bupt compute job logs JOB_ID --follow` / `bupt compute job wait JOB_ID` | 跟踪日志或等待结束 |
-| `bupt compute job cancel JOB_ID` | 取消作业并执行已配置的清理策略 |
-| `bupt compute instance stop NAME --wait` | 停机，保留预留和磁盘 |
-| `bupt compute instance release NAME --wait` | 为已停机实例归还计算预留 |
-
-## 账单
+## GPU 实例、连接与文件
 
 | 命令 | 用途 |
 | --- | --- |
-| `bupt usage --days 7` | 查看同一周期的模型用量和裸算力账单 |
-| `bupt api usage --field balance` | 读取模型门户余额 |
-| `bupt compute usage --page 1` | 查一页实例账单 |
+| `bupt tui compute` / `bupt compute catalog` / `bupt compute quota` | 打开算力工作台、查模板、查配额 |
+| `bupt compute preset set NAME --spec SPEC_ID --max-runtime 2h` | 保存常用规格与运行策略预设（`preset use NAME` 设为默认） |
+| `bupt compute instance create NAME --spec SPEC_ID --max-runtime 2h --dry-run` | 预览规格与学校日价（正式提交加 `--max-points-per-day RATE`） |
+| `bupt compute instance` / `bupt compute instance show NAME` | 查看实例列表、状态、预留与详情 |
+| `bupt compute instance wait NAME` | 等待实例启动并通过 SSH 验证 |
+| `bupt compute instance wait --operation OPERATION_ID` | 按操作回执 ID 续等创建/启停/释放进度 |
+| `bupt auth access` / `bupt compute instance prepare-ssh NAME` | 保存实例终端密码，或为运行中实例修复 SSH 路由 |
+| `bupt ssh NAME` / `bupt ssh NAME --session work --reconnect` | 进入远端终端，或连接可断线重连的 `tmux` 会话 |
+| `bupt exec NAME -- nvidia-smi` | 在实例上执行单条命令并透传输出与退出码 |
+| `bupt ssh-config install NAME --alias bupt-lab` | 写入受管 OpenSSH 配置供 VS Code Remote-SSH 使用 |
+| `bupt forward NAME 8888 --local 127.0.0.1:18888` | 安全转发实例端口到本机回环地址（Jupyter / TensorBoard） |
+| `bupt cp SRC DST` / `bupt cp -r SRC DST` / `bupt sftp NAME` | 传输文件或目录（远端写作 `NAME:路径`），或打开 SFTP |
+| `bupt compute storage stores` / `push` / `pull` | 管理学校持久存储空间与断点续传大文件 |
+| `bupt compute instance stop NAME --wait` | 停机（**保留计算预留，继续计费**） |
+| `bupt compute instance release NAME --wait` | 归还计算预留（**停止计算计费**，磁盘保留在回收站） |
+| `bupt compute instance restore NAME --max-runtime 2h --dry-run` | 从回收站重新核价分配算力（分配后 `start` 启动） |
+| `bupt compute instance delete NAME --confirm INSTANCE_ID --wait` | 永久删除已释放实例及其实例磁盘 |
 
-## 脚本选项
+## 后台作业与托管周期
 
-| 参数 | 含义 |
+| 命令 | 用途 |
 | --- | --- |
-| `--json` / `--output json` | 支持结构化输出的命令返回 JSON |
-| `--output id` / `--output table` | 输出 ID 或可读表格。ID 列表每行一个 |
-| `--dry-run` | 预览支持该选项的操作。申请或恢复算力会查询日价，模型调用预览的是请求内容 |
-| `--max-points-per-day RATE` | 授权本次申请可接受的最高日价 |
-| `--wait` | 实例生命周期操作等到本次操作完成再返回 |
-| `--idempotency-key KEY` | 同一次提交重试时复用请求键和原参数 |
-| `--agent` | 登录及轮询专用，返回 AI 助手可处理的步骤 |
+| `bupt compute job run --instance NAME --detach --output id -- CMD` | 提交后台作业并输出作业 ID |
+| `bupt compute job ls` / `show JOB_ID` / `logs JOB_ID --follow` | 找回作业 ID、查状态与实时跟踪日志 |
+| `bupt compute job wait JOB_ID --json` / `cancel JOB_ID` | 等待作业结束或主动取消 |
+| `bupt compute lease status NAME` / `lease set NAME --max-runtime 6h` | 查看当前托管周期、修改总上限或清理策略 |
+| `bupt compute lease renew NAME --duration 2h --reason '...'` | 向学校提交延长运行时间的续期申请 |
+| `bupt compute lease end NAME --cleanup release --wait` | 主动温和结束托管周期并释放算力 |
 
-脚本分别读取 stdout 的结果、stderr 的诊断和进程退出码。运行 `bupt help --all --json` 可读取当前二进制的完整命令路径列表。[错误码](errors.md) · [完整脚本手册](https://github.com/ppppangu/bupt-cli/blob/main/docs/usage.md#用脚本提交作业)
+## 账单与全局脚本选项
+
+| 命令或选项 | 用途 |
+| --- | --- |
+| `bupt usage --days 7` / `bupt api usage --field balance` | 查看汇总账单、读取模型余额 |
+| `bupt compute usage --page 1` / `storage` / `history` | 查看实例账单、存储详单与账户流水 |
+| `--json` / `--jsonl` / `--output id` / `--output table` | 选择结构化输出格式（互斥；诊断与报错始终走 stderr） |
+| `--dry-run` / `--max-points-per-day RATE` | 预览操作及学校估价；正式提交时授权最高日价上限 |
+| `--wait` / `--non-interactive` / `--idempotency-key KEY` | 等待操作完成、禁止交互提问、绑定幂等重试请求键 |
+| `-p, --profile NAME` / `--controller URL` | 指定账号 profile 或控制器地址 |
+
+详细脚本与 CI 契约见[脚本、CI 与远程控制器](../advanced/automation.md)，报错恢复见[错误码与断线恢复](errors.md)。
 
 <details>
 <summary>展开此版本的全部命令路径</summary>
