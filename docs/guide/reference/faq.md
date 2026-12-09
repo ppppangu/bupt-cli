@@ -19,7 +19,7 @@
 ## 模型 API
 
 ### 校外 `bupt` 能查模型，为什么我自己的 Python / Cursor 连不上？
-`bupt` 管理命令通过 WebVPN 扫码通信，但你自己的 Python 脚本、Cursor 或 Cherry Studio 是**直接向学校模型网关发请求**，在校外必须先在发起请求的电脑上连接学校 VPN（详见[开始前：额度与网络](../getting-started/prerequisites.md#2-校外网络要求最易混淆点)）。
+`bupt` 管理命令通过 WebVPN 扫码通信，但你自己的 Python 脚本、Cursor 或 Cherry Studio 是**直接向学校模型网关发请求**，在校外必须先在发起请求的电脑上连接学校 VPN（详见[开始前：额度与网络](../getting-started/prerequisites.md#2-校外网络要求)）。
 
 ### 调用返回 HTTP 401 或 403
 * **401**：检查传给程序或客户端的是不是**导出的完整 API Key**（常见错误是把 `bupt api key` 列表里的 `KEY_ID` 填了进去），以及该 Key 是否仍处于启用状态。
@@ -54,13 +54,13 @@
 ### 如何防止助手未经我同意就花积分？
 可以叠加两层保护：
 1. 运行 `bupt skill install --claude --codex` 安装官方 Skill / `AGENTS.md` 规范，约定所有计费操作先 `--dry-run` 展示日价和时限，经你确认后再提交；
-2. 在全局 `~/.bupt/config.toml` 配置 `[agent_guard]` 硬上限（`bupt config set agent_guard.max_points_per_day 20`、`agent_guard.max_runtime 4h` 后执行 `bupt agent reload`），由控制器兜底拦截超额请求（详见[让 AI 助手操作 bupt](../advanced/ai-agent.md)）。
+2. 在全局 `~/.bupt/config.toml` 配置 `[agent_guard]` 硬上限（`bupt config set agent_guard.max_points_per_day 20`、`agent_guard.max_runtime 4h` 后执行 `bupt agent reload`），由控制器直接拦截超额请求（详见[让 AI 助手操作 bupt](../advanced/ai-agent.md)）。
 
 ---
 
-## 仍未解决？提交反馈
+## 问题反馈
 
-运行下面两条命令收集脱敏诊断与反馈模板，**亲自检查并删除学工号、密码、完整 API Key、令牌和二维码**后再发送给维护者（联系方式见[数据隐私、更新与卸载](../account/privacy.md#5-问题反馈)）：
+运行下面两条命令收集脱敏诊断与反馈模板，检查并删除学工号、密码、完整 API Key、令牌和二维码后再发送给维护者（联系方式见[数据隐私、更新与卸载](../account/privacy.md#5-问题反馈)）：
 
 ```sh
 bupt doctor --report

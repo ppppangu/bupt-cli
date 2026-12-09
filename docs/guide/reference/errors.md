@@ -14,7 +14,7 @@
 
 > `bupt exec` 会原样透传远端程序的退出码和 stderr；托管作业如果已有非零程序退出码也会优先返回它。因此退出码 `1` 或 `2` 也有可能来自你的训练脚本本身。
 
-## 2. 常见错误码速查
+## 2. 常见错误码
 
 | 错误码 | 原因与处理方式 |
 | --- | --- |
@@ -37,7 +37,7 @@
 
 遇到网络抖动、关错终端或请求超时时，**不要盲目重新提交**（以免重复开卡或重复扣费），按收到的回执标识对照恢复：
 
-| 遇到了什么情况 | 正确的恢复方式 |
+| 情况 | 处理方式 |
 | --- | --- |
 | 实例创建/启停/释放已返回**操作 ID** | 用原回执续等：`bupt compute instance wait --operation OPERATION_ID`，并用 `bupt compute instance show NAME` 核实 |
 | 前台 `compute job run` 提交后等待超时，报错中给出 `run_id` | 该 `run_id` 即本次作业的 `JOB_ID`。运行 `bupt compute job wait JOB_ID --json` 续等 |

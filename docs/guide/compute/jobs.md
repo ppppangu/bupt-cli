@@ -84,4 +84,4 @@ bupt compute lease end lab --cleanup release --wait
 
 ---
 
-**下一步**：把前面全部操作串成一次完整的 PyTorch 训练闭环 → [实战：跑一次模型训练](training.md)。
+下一步：[实战：跑一次模型训练](training.md)。

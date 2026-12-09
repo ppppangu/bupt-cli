@@ -79,7 +79,7 @@ bupt compute instance create lab --dry-run
 
 ## 4. 停机、归还算力与永久删除
 
-**在停机前，务必趁 SSH 仍可用时把本地需要的结果文件下载回来**（见[连接、端口转发与文件传输](connect-and-files.md)）。
+停机前记得趁 SSH 还能连上，先把需要的结果文件下载回本地（见[连接、端口转发与文件传输](connect-and-files.md)）。
 
 {% tabs %}
 {% tab title="工作台" %}

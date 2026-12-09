@@ -55,10 +55,10 @@ bupt auth poll --agent --output table
 4. 本机有图形桌面时，也可以让助手运行 `bupt login --agent --open` 自动用系统图片查看器打开二维码。
 
 {% hint style="warning" %}
-**注意判断登录完成与保护二维码**：每次轮询退出码为 `0` 只表示成功取到了当前步骤，**登录真正完成以 `stage=complete` 且 `state=authenticated` 为准**。二维码过期后重新运行 `bupt login --agent` 获取新码；切勿把有效二维码发到公开群聊或 Issue 中。
+**注意判断登录完成与保护二维码**：每次轮询退出码为 `0` 只表示成功取到了当前步骤，登录真正完成以 `stage=complete` 且 `state=authenticated` 为准。二维码过期后重新运行 `bupt login --agent` 获取新码，不要把有效二维码发到公开群聊或 Issue 里。
 {% endhint %}
 
-## 4. 控制器硬预算护栏（`[agent_guard]`）
+## 4. 预算上限配置（`[agent_guard]`）
 
 在 `~/.bupt/config.toml` 中配置 `[agent_guard]` 后，控制器会对**所有非 `--dry-run` 算力提交（涵盖 CLI、TUI 与 MCP）**执行硬上限校验。该配置只从全局配置文件读取，项目 `.bupt.toml`、环境变量和命令行选项都不能放宽：
 
@@ -100,7 +100,7 @@ bupt agent reload
 * 只读模式（仅暴露 7 个查询工具，隐藏所有变更操作）：`bupt mcp --read-only`
 * 计费工具（`bupt_create_instance`、`bupt_run_job`）默认 `dry_run=true`，必须先向你核对报价，再显式传 `dry_run=false` 与 `max_points_per_day` 提交；MCP 默认不暴露不可逆删除磁盘工具。
 
-## 6. 可以这样给助手派活
+## 6. 常见用法示例
 
 * **核对账单**：「查我最近 7 天的模型用量和 GPU 账单；如果算力分页不完整，告诉我缺了哪部分。」
 * **完整训练**：「找一台我配额够用的 GPU 跑 `train.py`。先给我看报价、时限和清理策略，等我确认后再上传代码并提交后台作业；跑完取回 `checkpoints/best.pt` 核对大小后再停机释放。」

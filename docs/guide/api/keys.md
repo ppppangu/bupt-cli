@@ -48,7 +48,7 @@ export BUPT_API_KEY="$(cat "$HOME/.config/bupt/homework.key")"
 * 在同一终端运行 Python 或 `curl`，程序即可通过 `BUPT_API_KEY` 读取密钥；
 * 需要接入管道传给剪贴板或凭据管理器时，可显式使用 `--file -`；
 * 给 Cursor、Cherry Studio 等桌面客户端配置时，填入导出文件中的完整值；
-* **安全守则**：切勿将密钥文件放入 Git 仓库，截图、提问或报错反馈中只保留掩码或 `KEY_ID`。
+* 不要将密钥文件放入 Git 仓库，截图、提问或报错反馈中只保留掩码或 `KEY_ID`。
 
 ## 3. 停用、删除与泄露处理
 

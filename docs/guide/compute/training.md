@@ -30,7 +30,7 @@ bupt exec lab -- sh -c 'cd "$HOME/training-project" && python3 -m pip install -r
 
 > **大数据集建议**：不要直接用 `bupt cp -r` 反复拷贝几十 GB 数据集，请先上传至[学校持久存储](connect-and-files.md#5-学校持久存储大数据集与长期权重)，在训练配置中直接指向模板挂载路径。
 
-## 2. 提交后台训练（预留权重下载时间）
+## 2. 提交后台训练
 
 {% hint style="warning" %}
 本例显式指定 `--cleanup none`，确保训练结束后实例保持运行、SSH 仍然可用，方便第 4 步下载权重。**这同时意味着训练结束后算力仍在计费，必须由你在最后一步手动释放。** 如果你想无人值守自动释放，请先让脚本把最终权重写入持久存储，再使用 `--cleanup release`。
@@ -77,7 +77,7 @@ ls -lh ./best.pt
 
 （若要取回整个目录，运行 `bupt cp -r lab:training-project/checkpoints ./checkpoints`。）
 
-确认本地已妥善保存后，立刻停机并归还算力，核实预留已变为 `false`：
+确认本地文件保存无误后，立刻停机并归还算力，核实预留已变为 `false`：
 
 ```sh
 bupt compute instance stop lab --wait
@@ -85,8 +85,8 @@ bupt compute instance release lab --wait
 bupt compute instance show lab
 ```
 
-> **小经验**：首次使用新模板时，先用极小数据跑 1 个 epoch 验证依赖、显存和输出路径，确认整个流程跑通后再开完整训练。
+> 首次使用新模板时，可以先用小数据跑 1 个 epoch，确认依赖、显存和输出路径没问题再跑完整训练。
 
 ---
 
-**下一步**：核对本次训练的实际扣费与剩余积分 → [余额、账单与续用申请](../account/billing.md)。
+下一步：[余额、账单与续用申请](../account/billing.md)。
