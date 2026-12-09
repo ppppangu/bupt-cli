@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -267,6 +268,55 @@ type RunPolicy struct {
 	Cleanup    string    `json:"cleanup" toml:"cleanup"`
 	StopGrace  string    `json:"stop_grace" toml:"stop_grace"`
 	ForceStop  bool      `json:"force_stop" toml:"force_stop"`
+}
+
+// PointsLimit accepts either a numeric literal or a decimal string in config/JSON.
+type PointsLimit string
+
+func (p *PointsLimit) UnmarshalJSON(b []byte) error {
+	if bytes.Equal(b, []byte("null")) {
+		*p = ""
+		return nil
+	}
+	if len(b) > 0 && b[0] == '"' {
+		var s string
+		if err := json.Unmarshal(b, &s); err != nil {
+			return err
+		}
+		*p = PointsLimit(strings.TrimSpace(s))
+		return nil
+	}
+	var n json.Number
+	if err := json.Unmarshal(b, &n); err != nil {
+		return err
+	}
+	*p = PointsLimit(strings.TrimSpace(n.String()))
+	return nil
+}
+
+// AgentGuard configures hard controller-side ceilings from trusted global configuration.
+type AgentGuard struct {
+	MaxPointsPerDay PointsLimit `json:"max_points_per_day,omitempty" toml:"max_points_per_day"`
+	MaxRuntime      string      `json:"max_runtime,omitempty" toml:"max_runtime"`
+	AllowAutoRenew  *bool       `json:"allow_auto_renew,omitempty" toml:"allow_auto_renew"`
+}
+
+func (g AgentGuard) Configured() bool {
+	return g.MaxPointsPerDay != "" || g.MaxRuntime != "" || g.AllowAutoRenew != nil
+}
+
+type GuardViolation struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+type GuardEvaluation struct {
+	Configured      bool             `json:"configured"`
+	Allowed         bool             `json:"allowed"`
+	MaxPointsPerDay string           `json:"max_points_per_day,omitempty"`
+	MaxRuntime      string           `json:"max_runtime,omitempty"`
+	AllowAutoRenew  *bool            `json:"allow_auto_renew,omitempty"`
+	Violations      []GuardViolation `json:"violations,omitempty"`
 }
 
 func (p RunPolicy) Deadline(start time.Time) (time.Time, error) {

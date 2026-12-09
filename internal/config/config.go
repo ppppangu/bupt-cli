@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/big"
 	"net"
 	"net/url"
 	"os"
@@ -55,6 +56,7 @@ type Config struct {
 	Profiles       map[string]domain.Profile `json:"profiles"`
 	Presets        map[string]domain.Preset  `json:"presets"`
 	Policy         domain.RunPolicy          `json:"policy"`
+	AgentGuard     domain.AgentGuard         `json:"agent_guard,omitempty"`
 	Paths          Paths                     `json:"paths"`
 	Sources        map[string]string         `json:"sources"`
 	values         map[string]any
@@ -304,6 +306,9 @@ func (s *resolutionSnapshot) resolve(selected string) (*Config, error) {
 	if err = ValidatePolicy(result.Policy, false); err != nil {
 		return nil, err
 	}
+	if err = ValidateAgentGuard(result.AgentGuard); err != nil {
+		return nil, err
+	}
 	if result.Presets == nil {
 		result.Presets = make(map[string]domain.Preset)
 	}
@@ -413,6 +418,28 @@ func ValidatePolicy(p domain.RunPolicy, requireLimit bool) error {
 	return nil
 }
 
+var guardPointRateRE = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
+
+func ValidateAgentGuard(g domain.AgentGuard) error {
+	if raw := strings.TrimSpace(string(g.MaxPointsPerDay)); raw != "" {
+		if len(raw) > 48 || !guardPointRateRE.MatchString(raw) {
+			return domain.E("INVALID_GUARD", "agent_guard.max_points_per_day must be a nonnegative decimal number")
+		}
+		n, ok := new(big.Rat).SetString(raw)
+		if !ok || n.Sign() < 0 {
+			return domain.E("INVALID_GUARD", "agent_guard.max_points_per_day must be a nonnegative decimal number")
+		}
+	}
+	if g.MaxRuntime != "" {
+		d, e := time.ParseDuration(g.MaxRuntime)
+		if e != nil || d <= 0 {
+			return domain.E("INVALID_GUARD", "agent_guard.max_runtime must be a positive duration")
+		}
+	}
+	return nil
+}
+
+
 func ValidateProfile(p domain.Profile) error {
 	if p.PortalURL != "" {
 		if err := validateOrigin(p.PortalURL, "portal_url"); err != nil {
@@ -452,6 +479,7 @@ func ValidateProfile(p domain.Profile) error {
 	}
 	return nil
 }
+
 func validateOrigin(raw, key string) error {
 	u, e := url.Parse(raw)
 	if e != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !(u.Path == "" || u.Path == "/") {
@@ -465,6 +493,7 @@ func validateOrigin(raw, key string) error {
 	}
 	return nil
 }
+
 
 func readFile(path string, required bool) (map[string]any, error) {
 	m := map[string]any{}
@@ -488,7 +517,7 @@ func validateDocument(m map[string]any, project bool) error {
 	if err := rejectSecrets(m, ""); err != nil {
 		return err
 	}
-	allowed := map[string]bool{"version": true, "default_profile": true, "default_preset": true, "profile": true, "profiles": true, "presets": true, "policy": true}
+	allowed := map[string]bool{"version": true, "default_profile": true, "default_preset": true, "profile": true, "profiles": true, "presets": true, "policy": true, "agent_guard": true}
 	for k := range m {
 		if !allowed[k] {
 			return domain.E("UNKNOWN_CONFIG_KEY", "unknown top-level configuration key "+k)
@@ -497,8 +526,20 @@ func validateDocument(m map[string]any, project bool) error {
 	if project {
 		for k := range m {
 			if k != "version" && k != "profile" && k != "presets" && k != "policy" && k != "default_preset" {
-				return domain.E("UNTRUSTED_PROJECT_OVERRIDE", "project files cannot change trusted profiles or endpoints")
+				return domain.E("UNTRUSTED_PROJECT_OVERRIDE", "project files cannot change trusted profiles, endpoints, or agent_guard")
 			}
+		}
+	}
+	if g, ok := m["agent_guard"]; ok {
+		if err := validateFields(g, reflect.TypeOf(domain.AgentGuard{}), "agent_guard", nil); err != nil {
+			return err
+		}
+		var guard domain.AgentGuard
+		if err := decode(g, &guard); err != nil {
+			return domain.E("INVALID_GUARD", "invalid agent_guard setting: "+err.Error())
+		}
+		if err := ValidateAgentGuard(guard); err != nil {
+			return err
 		}
 	}
 	if value, ok := m["default_preset"]; ok {
@@ -558,6 +599,7 @@ func validateDocument(m map[string]any, project bool) error {
 	}
 	return nil
 }
+
 func validateFields(v any, t reflect.Type, path string, extra map[string]bool) error {
 	m, ok := v.(map[string]any)
 	if !ok {
@@ -578,6 +620,7 @@ func validateFields(v any, t reflect.Type, path string, extra map[string]bool) e
 	}
 	return nil
 }
+
 func sensitive(key string) bool {
 	k := strings.ToLower(strings.ReplaceAll(key, "-", "_"))
 	for _, s := range []string{"password", "passphrase", "secret", "cookie", "token", "authorization", "private_key", "privatekey", "master_key"} {
@@ -635,6 +678,7 @@ func rejectSecrets(v any, path string) error {
 	}
 	return nil
 }
+
 func Redact(v any) any {
 	switch x := v.(type) {
 	case map[string]any:
@@ -670,7 +714,7 @@ func validateOverride(k string, v any) error {
 			return domain.E("SECRET_IN_CONFIG", "invalid or secret configuration override")
 		}
 	}
-	if parts[0] != "policy" && parts[0] != "presets" && parts[0] != "profiles" && k != "profile" && k != "default_profile" && k != "default_preset" && k != "version" {
+	if parts[0] != "policy" && parts[0] != "presets" && parts[0] != "profiles" && parts[0] != "agent_guard" && k != "profile" && k != "default_profile" && k != "default_preset" && k != "version" {
 		return domain.E("UNKNOWN_CONFIG_KEY", "unknown override "+k)
 	}
 	return rejectSecrets(v, k)
@@ -703,6 +747,7 @@ func applyEnvironment(v map[string]any, p string, env map[string]string, sources
 	}
 	return nil
 }
+
 func processEnv() map[string]string {
 	m := map[string]string{}
 	for _, s := range os.Environ() {
@@ -896,6 +941,11 @@ func editFile(path, key string, value any, remove bool) error {
 		}
 		delete(parent, parts[len(parts)-1])
 	} else {
+		if key == "agent_guard.max_points_per_day" {
+			if n, ok := value.(json.Number); ok {
+				value = n.String()
+			}
+		}
 		set(m, key, value)
 	}
 	if err := validateDocument(m, false); err != nil {

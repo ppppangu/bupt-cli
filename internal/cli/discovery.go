@@ -50,13 +50,25 @@ func (a *app) installDiscovery(root *cobra.Command) {
 				fmt.Fprintf(w, "  bupt %-14s %s\n", c.Name(), c.Short)
 			}
 		}
-		fmt.Fprintln(w, "\nbupt help COMMAND  查看命令和选项\nbupt help tutorial  阅读教程\nbupt help --all  查看完整命令树")
+		fmt.Fprintln(w, "\nbupt help COMMAND  查看命令和选项\nbupt help --agent  查看 AI Agent 语义目录（JSON）\nbupt help tutorial  阅读教程\nbupt help --all  查看完整命令树")
 
 	})
 	help := &cobra.Command{Use: "help [TOPIC|COMMAND...]", Short: "Browse commands by purpose or show the full command tree", Annotations: map[string]string{"skip_config": "true"}}
 	all := help.Flags().BoolP("all", "a", false, "Show the complete command tree and global options")
+	agent := help.Flags().Bool("agent", false, "Output the compact Agent command catalog with semantic safety metadata (JSON by default)")
+	help.MarkFlagsMutuallyExclusive("all", "agent")
 	help.RunE = func(cmd *cobra.Command, args []string) error {
 		w := cmd.OutOrStdout()
+		if *agent {
+			if len(args) == 0 {
+				catalog := buildAgentHelpCatalog(root)
+				if a.format == "table" {
+					return writeAgentHelpTable(w, catalog)
+				}
+				return writeAgentHelpJSON(w, catalog)
+			}
+			return writeCommandHelp(w, root, args, false)
+		}
 		if a.json || a.jsonl {
 			return writeCommandHelp(w, root, args, *all)
 		}
@@ -175,7 +187,27 @@ func writeCommandHelp(w io.Writer, root *cobra.Command, args []string, all bool)
 			flags = append(flags, option{f.Name, f.Value.Type(), f.Usage, f.DefValue, f.Shorthand})
 		}
 	})
-	return json.NewEncoder(w).Encode(map[string]any{"path": cmd.CommandPath(), "usage": cmd.UseLine(), "description": cmd.Short, "commands": children, "flags": flags})
+	payload := map[string]any{
+		"path":        cmd.CommandPath(),
+		"usage":       cmd.UseLine(),
+		"description": cmd.Short,
+		"commands":    children,
+		"flags":       flags,
+	}
+	if cmd != root {
+		payload["safety"] = safetyForCommand(cmd.CommandPath())
+		if spec, ok := curatedSpecForPath(cmd.CommandPath()); ok {
+			if spec.example != "" {
+				payload["example"] = spec.example
+			}
+			if spec.notes != "" {
+				payload["notes"] = spec.notes
+			}
+		}
+	}
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	return enc.Encode(payload)
 }
 
 func printArea(w io.Writer, root *cobra.Command, area navigation.Area, full bool) {

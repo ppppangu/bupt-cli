@@ -63,7 +63,13 @@ func (c *Controller) priceCreate(ctx context.Context, profile string, p Params, 
 		preview["spec_id"] = spec
 		preview["allocate_only"] = p.Bool("allocate_only")
 		preview["billing_start"] = domain.BillingNoticeCreate
-	} else if price.Cmp(cap) > 0 {
+		_ = c.checkGuardCost(profile, string(spec), price, raw, preview)
+		return nil
+	}
+	if err := c.checkGuardCost(profile, string(spec), price, raw, nil); err != nil {
+		return err
+	}
+	if price.Cmp(cap) > 0 {
 		return domain.E("COST_LIMIT_EXCEEDED", "学校最新日价 "+raw+" 积分超过本次授权，请重新预览")
 	}
 	return nil

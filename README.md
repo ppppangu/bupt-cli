@@ -22,9 +22,9 @@
 * **模型 API 随取随用**：在线试问、按项目建限定模型权限的 API Key、一键生成调用代码，直接接入 Python（OpenAI SDK）、Cursor 或 Cherry Studio。
 
 ### 2. 原生自动化，直接交给 Agent 与脚本
-* **专为 AI 助手设计的登录与协作**：内置 `bupt login --agent` 与 `bupt auth poll --agent`，支持 Claude Code、Codex、Pi 输出扫码图片或终端字符二维码，由你扫码授权后接管查配额、传代码、跑训练、下权重和释放全流程。
-* **先核价再花钱，授权可控**：所有涉及计费或资源分配的命令都支持 `--dry-run` 预览日价与请求体，非交互提交必须显式传入 `--max-points-per-day RATE` 授权最高日价。
-* **稳定脚本契约**：`bupt help --all --json` 供助手自动发现命令与参数；统一提供 `--json` / `--jsonl` / `--output id`、`--non-interactive` 与 `--idempotency-key` 幂等重试，断线可凭操作 ID / 作业 ID 无损续查。
+* **一键装好 Skill 与 MCP**：`bupt skill install --claude / --codex / --agents` 一行写入官方操作规范（默认仅项目目录，可选 `--global`）；内置轻量 `bupt mcp`（stdio MCP Server，支持 `--read-only`），Cursor / Cherry Studio / Claude Desktop 零命令直接对话管算力。
+* **低轮次扫码登录与语义目录**：`bupt help --agent` 一次返回精简命令目录与 `cost_bearing` / `requires_confirm` 安全标签；`bupt login --agent` 搭配 `bupt auth poll --agent --wait-change 15s` 将多轮空轮询压缩到 1~2 轮。
+* **先核价再花钱 + 控制器硬预算护栏**：所有计费操作支持 `--dry-run` 预览日价，非交互提交需传 `--max-points-per-day RATE`；支持在 `~/.bupt/config.toml` 设置 `[agent_guard]` 硬上限（`max_points_per_day`、`max_runtime`、`allow_auto_renew`），控制器直接兜底拦截超额提交。
 
 ---
 
@@ -72,11 +72,18 @@ bupt init && bupt login
 把 `bupt` 交给 Claude Code、Codex 或 Pi 时，助手会自动按「发现命令 → 弹码让你扫码 → `--dry-run` 报日价等你同意 → 后台运行并跟踪回执」的闭环执行：
 
 ```sh
-# 1. 助手获取命令清单与扫码步骤（纯终端可加 --output table 打印字符码）
-bupt help --all --json
+# 1. 一键给当前项目装好 Claude Code / Codex Skill，助手一次读完语义目录并低轮次扫码登录
+bupt skill install --claude --codex
+bupt help --agent
 bupt login --agent
+bupt auth poll --agent --wait-change 15s
 
-# 2. 先核价预览，经你同意后按日价上限与幂等键提交后台训练
+# 2. 可选：设置控制器级硬预算护栏（防超额提交）
+bupt config set agent_guard.max_points_per_day 20
+bupt config set agent_guard.max_runtime 4h
+bupt agent reload
+
+# 3. 先核价预览，经你同意后按日价上限与幂等键提交后台训练
 bupt compute job run --spec "$SPEC_ID" --max-runtime 2h --dry-run --json -- python3 -u train.py
 job_id=$(bupt --non-interactive --idempotency-key "$REQ_KEY" \
   compute job run --spec "$SPEC_ID" --max-runtime 2h \

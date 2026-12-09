@@ -85,10 +85,18 @@ func (a *app) authPollCommand() *cobra.Command {
 	cmd.Flags().Bool("password-stdin", false, "Read the university password from stdin")
 	cmd.Flags().Bool("credentials-stdin", false, "Read university username/password and optional captcha_code JSON from stdin")
 	cmd.Flags().String("qr-file", "", "Save private QR images using this filename with stage suffixes")
+	cmd.Flags().Duration("wait-change", 0, "配合 --agent 短时等待状态或二维码变化（如 15s），超时返回当前态")
 	addAgentLoginFlags(cmd)
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		waitChange, _ := cmd.Flags().GetDuration("wait-change")
+		if waitChange < 0 {
+			return usage("--wait-change 不能为负数")
+		}
 		if agentLoginRequested(cmd) {
 			return a.agentLogin(cmd, "auth.poll")
+		}
+		if cmd.Flags().Changed("wait-change") {
+			return usage("--wait-change 需要配合 --agent 使用")
 		}
 		a.cleanLoginQRs()
 		ps, _ := cmd.Flags().GetBool("password-stdin")

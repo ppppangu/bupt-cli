@@ -54,6 +54,29 @@ func (a *app) configCommands() *cobra.Command {
 		return a.emit(map[string]any{"file": path, "key": args[0], "updated": true})
 	}
 	g.AddCommand(set)
+	unset := &cobra.Command{Use: "unset KEY", Short: "Remove a non-secret configuration key from the selected file", Args: exactArgs(1)}
+	unset.Flags().Bool("project", false, "Remove from the selected project configuration")
+	unset.RunE = func(cmd *cobra.Command, args []string) error {
+		project, _ := cmd.Flags().GetBool("project")
+		path := a.cfg.Paths.ConfigFile
+		if project {
+			if args[0] != "profile" && args[0] != "default_preset" && args[0] != "version" && !strings.HasPrefix(args[0], "policy.") && !strings.HasPrefix(args[0], "presets.") {
+				return domain.E("UNTRUSTED_PROJECT_SETTING", "project configuration may select a profile or set policy/presets; trusted endpoints and paths belong in global configuration")
+			}
+			path = a.cfg.Paths.ProjectFile
+			if path == "" {
+				return domain.E("PROJECT_CONFIG_NOT_FOUND", "select an existing project with --project-config")
+			}
+		}
+		if a.dryRun {
+			return a.emit(map[string]any{"operation": "config.unset", "file": path, "key": args[0], "dry_run": true})
+		}
+		if err := config.UnsetFile(path, args[0]); err != nil {
+			return err
+		}
+		return a.emit(map[string]any{"file": path, "key": args[0], "removed": true})
+	}
+	g.AddCommand(unset)
 	return g
 }
 func (a *app) profileCommands() *cobra.Command {

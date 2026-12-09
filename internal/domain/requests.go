@@ -179,6 +179,7 @@ type InstanceCreatePreview struct {
 	BillingStart        string                          `json:"billing_start"`
 	AllocateOnly        bool                            `json:"allocate_only"`
 	ResourceConstraints map[string][]ResourceConstraint `json:"resource_constraints"`
+	Guard               *GuardEvaluation                `json:"guard,omitempty"`
 }
 
 // ResourceConstraint is a normalized resource value from the school template.

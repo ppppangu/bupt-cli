@@ -2,11 +2,15 @@ package cli
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strings"
+	"syscall"
 	"time"
 
 	"bupt.local/cli/internal/domain"
@@ -41,18 +45,85 @@ type agentLoginStep struct {
 	PollAfterMS    int       `json:"poll_after_ms"`
 	ExpiresAt      time.Time `json:"expires_at,omitzero"`
 	QRFile         string    `json:"qr_file,omitempty"`
+	Changed        *bool     `json:"changed,omitempty"`
 	Hint           string    `json:"hint,omitempty"`
 }
 
-func (a *app) agentLogin(cmd *cobra.Command, method string) error {
+func (a *app) agentStepFingerprint(ch domain.AuthChallenge) string {
+	sum := sha256.Sum256([]byte(a.cfg.Selected + "\x00" + ch.Stage + "\x00" + ch.State + "\x00" + ch.RequiredAction + "\x00" + ch.URL))
+	return hex.EncodeToString(sum[:])
+}
+
+func (a *app) agentStepCursorPath() (string, error) {
+	dir, err := filepath.Abs(a.loginQRDir())
+	if err != nil {
+		return "", err
+	}
+	profileDigest := sha256.Sum256([]byte(a.cfg.Selected))
+	return filepath.Join(dir, fmt.Sprintf("step-%x.txt", profileDigest)), nil
+}
+
+func (a *app) readAgentStepCursor() string {
+	path, err := a.agentStepCursorPath()
+	if err != nil {
+		return ""
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || !info.ModTime().After(time.Now()) {
+		return ""
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+func (a *app) writeAgentStepCursor(fp string, expires time.Time) {
 	if a.dryRun {
-		return a.callAndPrint(cmd, method, nil)
+		return
 	}
-	a.cleanLoginQRs()
-	var ch domain.AuthChallenge
-	if err := a.rpc(cmd.Context(), method, nil, &ch); err != nil {
-		return err
+	path, err := a.agentStepCursorPath()
+	if err != nil {
+		return
 	}
+	if fp == "" {
+		_ = os.Remove(path)
+		return
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+		return
+	}
+	f, err := os.CreateTemp(dir, ".step-")
+	if err != nil {
+		return
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	if _, err := f.WriteString(fp + "\n"); err != nil {
+		_ = f.Close()
+		return
+	}
+	if err := f.Chmod(0600); err != nil {
+		_ = f.Close()
+		return
+	}
+	if err := f.Close(); err != nil {
+		return
+	}
+	if expires.IsZero() {
+		expires = time.Now().Add(10 * time.Minute)
+	}
+	_ = os.Chtimes(tmp, time.Now(), expires)
+	_ = os.Rename(tmp, path)
+}
+
+func validateAgentChallenge(ch domain.AuthChallenge) error {
 	if err := authChallengeError(ch); err != nil {
 		var problem *domain.Error
 		if errors.As(err, &problem) && problem.Code != "AUTH_CONFIRM_REQUIRED" {
@@ -66,17 +137,105 @@ func (a *app) agentLogin(cmd *cobra.Command, method string) error {
 	if ch.Stage == "" || ch.State == "" || (ch.Stage == "complete") != (ch.State == "authenticated") {
 		return domain.E("PROTOCOL_ERROR", "控制器返回了不完整的登录状态")
 	}
-	step := agentLoginStep{Stage: ch.Stage, State: ch.State, RequiredAction: ch.RequiredAction, PollAfterMS: ch.PollAfterMS, ExpiresAt: ch.ExpiresAt}
+	if ch.Stage != "complete" && !ch.ExpiresAt.IsZero() && !time.Now().Before(ch.ExpiresAt) {
+		return &domain.Error{Code: "AUTH_REQUIRED", Message: "二维码已过期", Hint: "bupt login --agent"}
+	}
+	return nil
+}
+
+func (a *app) agentLogin(cmd *cobra.Command, method string) error {
+	if a.dryRun {
+		return a.callAndPrint(cmd, method, nil)
+	}
+	a.cleanLoginQRs()
+	var waitChange time.Duration
+	if f := cmd.Flags().Lookup("wait-change"); f != nil {
+		waitChange, _ = cmd.Flags().GetDuration("wait-change")
+	}
+	signalCtx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	var ch domain.AuthChallenge
+	if err := a.rpc(signalCtx, method, nil, &ch); err != nil {
+		return err
+	}
+	if err := validateAgentChallenge(ch); err != nil {
+		return err
+	}
+	prevFP := ""
+	if method == "auth.poll" {
+		prevFP = a.readAgentStepCursor()
+	}
+	fp := a.agentStepFingerprint(ch)
+	var changedPtr *bool
+	if waitChange > 0 && ch.Stage != "complete" {
+		// If the stage, state, or QR already changed since the last step shown to the agent,
+		// return immediately so a newly issued second-stage QR is displayed without delay.
+		changed := prevFP != "" && fp != prevFP
+		if !changed {
+			baseline := fp
+			deadline := time.Now().Add(waitChange)
+			for time.Now().Before(deadline) {
+				delay := time.Duration(ch.PollAfterMS) * time.Millisecond
+				if delay <= 0 {
+					delay = time.Second
+				}
+				if remaining := time.Until(deadline); remaining < delay {
+					delay = remaining
+				}
+				if delay <= 0 {
+					break
+				}
+				timer := time.NewTimer(delay)
+				select {
+				case <-signalCtx.Done():
+					if !timer.Stop() {
+						select {
+						case <-timer.C:
+						default:
+						}
+					}
+					return signalCtx.Err()
+				case <-timer.C:
+				}
+				var next domain.AuthChallenge
+				if err := a.rpc(signalCtx, "auth.poll", nil, &next); err != nil {
+					return err
+				}
+				if err := validateAgentChallenge(next); err != nil {
+					return err
+				}
+				ch = next
+				fp = a.agentStepFingerprint(ch)
+				if ch.Stage == "complete" || fp != baseline {
+					changed = true
+					break
+				}
+			}
+		}
+		changedPtr = &changed
+	} else if waitChange > 0 && ch.Stage == "complete" {
+		changed := true
+		changedPtr = &changed
+	}
+
+	step := agentLoginStep{
+		Stage:          ch.Stage,
+		State:          ch.State,
+		RequiredAction: ch.RequiredAction,
+		PollAfterMS:    ch.PollAfterMS,
+		ExpiresAt:      ch.ExpiresAt,
+		Changed:        changedPtr,
+	}
 	if ch.Stage == "complete" {
 		step.PollAfterMS = 0
+		a.writeAgentStepCursor("", time.Time{})
 		return a.emit(step)
 	}
-	step.Hint = "bupt auth poll --agent"
+	a.writeAgentStepCursor(fp, ch.ExpiresAt)
+	step.Hint = "bupt auth poll --agent --wait-change 15s"
 	if step.PollAfterMS <= 0 {
 		step.PollAfterMS = 1000
-	}
-	if !ch.ExpiresAt.IsZero() && !time.Now().Before(ch.ExpiresAt) {
-		return &domain.Error{Code: "AUTH_REQUIRED", Message: "二维码已过期", Hint: "bupt login --agent"}
 	}
 	if ch.URL == "" {
 		return a.emit(step)
@@ -100,10 +259,10 @@ func (a *app) agentLogin(cmd *cobra.Command, method string) error {
 		return &domain.Error{Code: "QR_FILE_UNAVAILABLE", Message: err.Error(), Hint: "bupt auth poll --agent --output table"}
 	}
 	if step.QRFile != "" && !open {
-		step.Hint = "向用户展示新的 qr_file，按 poll_after_ms 轮询 bupt auth poll --agent"
+		step.Hint = "向用户展示新的 qr_file，随后运行 bupt auth poll --agent --wait-change 15s"
 	}
 	if open && a.openImage(cmd.Context(), step.QRFile) != nil {
-		step.Hint = "请手动打开 qr_file，扫码后运行 bupt auth poll --agent"
+		step.Hint = "请手动打开 qr_file，扫码后运行 bupt auth poll --agent --wait-change 15s"
 	}
 	if a.format == "table" {
 		fmt.Fprintln(a.options.Out, authStageLabel(ch.Stage))
@@ -112,7 +271,7 @@ func (a *app) agentLogin(cmd *cobra.Command, method string) error {
 	return a.emit(step)
 }
 
-var managedQRName = regexp.MustCompile(`^qr-[0-9a-f]{64}\.png$`)
+var managedQRName = regexp.MustCompile(`^(?:qr-[0-9a-f]{64}\.png|step-[0-9a-f]{64}\.txt)$`)
 
 func (a *app) loginQRDir() string { return filepath.Join(a.cfg.Paths.StateDir, "login-qr") }
 

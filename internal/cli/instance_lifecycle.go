@@ -38,6 +38,10 @@ func (a *app) authorizeRestore(cmd *cobra.Command, p map[string]any) error {
 		if preview.PointsPerDay == "" {
 			return domain.E("COST_ESTIMATE_UNAVAILABLE", "学校尚未提供此预留的日价")
 		}
+		if preview.Guard != nil && !preview.Guard.Allowed && len(preview.Guard.Violations) > 0 {
+			v := preview.Guard.Violations[0]
+			return domain.E(v.Code, v.Message)
+		}
 		fmt.Fprintf(a.options.Err, "重新分配算力的学校估价 %s 积分/天\n%s\n", scalar(preview.PointsPerDay), preview.BillingStart)
 		fmt.Fprintln(a.options.Err, "原磁盘保留。分配完成后，用 bupt compute instance start 启动实例。")
 		if rate != "" {
@@ -97,6 +101,10 @@ func (a *app) createInstanceCommand() *cobra.Command {
 			}
 			if !preview.DryRun || preview.PointsPerDay == "" || preview.Run == nil || preview.Run.Deadline.IsZero() {
 				return domain.E("COST_ESTIMATE_UNAVAILABLE", "学校尚未返回可核对的日价")
+			}
+			if preview.Guard != nil && !preview.Guard.Allowed && len(preview.Guard.Violations) > 0 {
+				v := preview.Guard.Violations[0]
+				return domain.E(v.Code, v.Message)
 			}
 			mode := "创建并启动"
 			if *allocate {

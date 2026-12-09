@@ -29,6 +29,7 @@
 | `MODEL_BALANCE_INSUFFICIENT`（402） | 模型账户余额不足。运行 `bupt api usage --field balance` 核对并按[余额、账单与续用申请](../account/billing.md)续用 |
 | `MODEL_RATE_LIMITED`（429） | 触发网关限流，按返回的等待时间退避重试 |
 | `COST_AUTH_REQUIRED` / `COST_LIMIT_EXCEEDED` | 创建或恢复算力缺少 `--max-points-per-day RATE`，或学校最新日价高于授权上限。重新 `--dry-run` 核价后再提交 |
+| `GUARD_COST_LIMIT_EXCEEDED` / `GUARD_RUNTIME_LIMIT_EXCEEDED` / `GUARD_AUTO_RENEW_FORBIDDEN` | 触发 `~/.bupt/config.toml` 中的 `[agent_guard]` 控制器硬护栏拦截。降低申请规格/时限，或由本人调整 `[agent_guard]` 后运行 `bupt agent reload` |
 | `SSH_NOT_READY` / `RELAY_REQUIRED` | 实例尚未完成 SSH 准备、缺少终端密码或校外缺少直连/中继通路。详见[连接、端口转发与文件传输](../compute/connect-and-files.md#连不上时怎么排查) |
 | `CLEANUP_PENDING` | 作业可能已退出，但学校侧停机/释放尚未确认。检查控制器在线、登录有效并用原操作 ID 续等，直到预留状态确认为 `false` |
 

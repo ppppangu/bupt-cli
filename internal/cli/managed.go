@@ -114,6 +114,8 @@ func withHint(original *domain.Error) *domain.Error {
 		d.Hint = "使用 --max-runtime 2h，或选用已设置时限的预设"
 	case "COST_AUTH_REQUIRED", "COST_ESTIMATE_UNAVAILABLE", "COST_LIMIT_EXCEEDED", "COST_SELECTION_CHANGED":
 		d.Hint = "给原命令加 --dry-run，重新核对学校估价"
+	case "GUARD_COST_LIMIT_EXCEEDED", "GUARD_RUNTIME_LIMIT_EXCEEDED", "GUARD_AUTO_RENEW_FORBIDDEN":
+		d.Hint = "在 ~/.bupt/config.toml 中调整 [agent_guard] 并执行 bupt agent reload，或降低申请规格/时限"
 	}
 	if d.RunID != "" {
 		next := "bupt compute instance wait --operation " + d.RunID

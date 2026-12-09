@@ -370,6 +370,9 @@ func (c *Controller) prepareManagedRun(ctx context.Context, profile, op string, 
 					if !deadline.After(time.Now()) {
 						return existing, domain.E("LIMIT_EXPIRED", "the requested run limit has already elapsed")
 					}
+					if err := c.checkGuardPolicy(profile, string(existing.InstanceID), existing.CreatedAt, deadline, policy, preview); err != nil {
+						return existing, err
+					}
 					existing.Policy = policy
 					existing.Deadline = deadline
 					existing.PolicyRevision++
@@ -419,6 +422,9 @@ func (c *Controller) prepareManagedRun(ctx context.Context, profile, op string, 
 	now := time.Now().UTC()
 	deadline, e := policy.Deadline(now)
 	if e != nil {
+		return domain.Run{}, e
+	}
+	if e = c.checkGuardPolicy(profile, lookup, now, deadline, policy, preview); e != nil {
 		return domain.Run{}, e
 	}
 	grace, e := time.ParseDuration(policy.StopGrace)
@@ -843,6 +849,9 @@ func (c *Controller) UpdateRunPolicy(ctx context.Context, profile string, p Para
 		r.Deadline = deadline
 		r.PolicyRevision++
 		return r, nil
+	}
+	if err := c.checkGuardPolicyUpdate(profile, r, deadline, policy, p.Bool("stop_now")); err != nil {
+		return r, err
 	}
 	e = c.Store.UpdateRun(r.ID, func(cur *domain.Run) error {
 		if cur.PolicyRevision != r.PolicyRevision {
@@ -1533,6 +1542,16 @@ func renewalPlan(now time.Time, r domain.Run, i domain.Instance, cfg domain.Plat
 }
 func (c *Controller) renewRun(ctx context.Context, r domain.Run, i domain.Instance, s domain.Snapshot) error {
 	if !r.Policy.AutoRenew {
+		return nil
+	}
+	if guardAutoRenewForbidden(c.agentGuard()) {
+		if r.RenewalState != "guard_blocked" {
+			_ = c.Store.UpdateRun(r.ID, func(cur *domain.Run) error {
+				cur.RenewalState = "guard_blocked"
+				return nil
+			})
+			c.Audit("guard.rejected", r.Profile, string(r.InstanceID), "", r.ID, "GUARD_AUTO_RENEW_FORBIDDEN: automatic renewal blocked by agent_guard.allow_auto_renew=false")
+		}
 		return nil
 	}
 	for _, request := range s.Renewals {

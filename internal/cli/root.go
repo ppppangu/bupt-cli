@@ -180,7 +180,7 @@ func NewRoot(options Options) *cobra.Command {
 	clients := a.clientCommands()
 	clients.AddCommand(keys)
 	root.AddCommand(a.loginCommand(), a.logoutCommand(), a.tuiCommand(), a.apiCommand(), compute,
-		a.sshCommand(), a.execCommand(), a.cpCommand(), a.forwardCommand(), a.usageCommand(), a.doctorCommand(), a.feedbackCommand(), a.configCommands(),
+		a.sshCommand(), a.execCommand(), a.cpCommand(), a.forwardCommand(), a.usageCommand(), a.doctorCommand(), a.feedbackCommand(), a.configCommands(), a.skillCommands(), a.mcpCommand(),
 		a.completionCommand(), &cobra.Command{Use: "version", Short: "显示版本", Args: exactArgs(0), Annotations: map[string]string{"skip_config": "true"}, RunE: func(cmd *cobra.Command, _ []string) error {
 			if a.json || a.jsonl {
 				return a.emit(map[string]any{"version": options.Version})

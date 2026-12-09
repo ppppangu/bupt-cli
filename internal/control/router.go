@@ -391,6 +391,9 @@ func (c *Controller) Handle(ctx context.Context, r domain.RPCRequest, p Params) 
 		if i.ExpiresAt.Add(d).After(run.Deadline) {
 			return nil, domain.E("LIMIT_EXCEEDED", "renewal would exceed the managed run deadline; update the lease explicitly")
 		}
+		if err := c.checkGuardRenew(profile, run, i.ExpiresAt.Add(d), d); err != nil {
+			return nil, err
+		}
 		p.Set("seconds", int64(d/time.Second))
 		p.Set("target", string(run.InstanceID))
 		return c.Operation(ctx, profile, "renew", p)
