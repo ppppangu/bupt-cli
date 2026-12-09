@@ -90,7 +90,8 @@ func (w *workspace) integrationExamples(seed *trialForm) {
 	owner := w.bar.snapshot.CampusID
 	p.onLeave = func() {
 		if f := browser.drafts[browser.model]; f != nil && owner == w.bar.snapshot.CampusID {
-			w.rememberTrial(f, w.trialDrafts[w.draftSlot(f)].outcome)
+			saved := w.trialDrafts[w.draftSlot(f)]
+			w.rememberTrial(f, saved.outcome, saved.turns...)
 		}
 	}
 	var expanded, config bool
@@ -98,6 +99,9 @@ func (w *workspace) integrationExamples(seed *trialForm) {
 		guide, ge := w.readTrialPage(ctx, "guide")
 		catalog, ce := w.readTrialPage(ctx, "model")
 		base, _ := guide.Data["base_url"].(string)
+		if len(catalog.Models) > 0 {
+			w.cachedModels = slices.Clone(catalog.Models)
+		}
 		models := supportedModels(catalog.Models, "")
 		return func() content {
 			v := content{}
@@ -151,7 +155,7 @@ func (w *workspace) integrationExamples(seed *trialForm) {
 						}
 					})
 				}))
-				w.trialInputRows(&v, f)
+				w.trialInputRows(&v, f, nil)
 				w.trialLimitRow(&v, f)
 				if format.id != "json" {
 					key := cmp.Or(f.keyName, f.key, "选择或创建")

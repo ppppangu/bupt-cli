@@ -76,7 +76,7 @@ func (w *workspace) quotaForm(key, title string, quota map[string]any) {
 			vals["wait"] = "true"
 		}
 		args = append(args, "--reason="+reason, "--", id)
-		goReview := link("go", "核对额度申请", "", cmdline(args...), func() {
+		goReview := primaryLink("go", "核对额度申请", "", cmdline(args...), func() {
 			if !hasChange || reason == "" {
 				w.notice = "请填写至少一项目标上限和申请理由。"
 				return
@@ -96,6 +96,19 @@ func (w *workspace) quotaForm(key, title string, quota map[string]any) {
 		v.rows = append(v.rows, link("wait", "提交后", mode, "", func() { pending = !pending }))
 		return v
 	})
+	p := w.current()
+	p.nextKey = "go"
+	p.dirty = func() bool {
+		if strings.TrimSpace(reason) != "" {
+			return true
+		}
+		for _, f := range fields {
+			if f.input != "" {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 func (w *workspace) remoteOrderForm(renew bool, id, name, unit string) {
@@ -139,7 +152,7 @@ func (w *workspace) remoteOrderForm(renew bool, id, name, unit string) {
 			selected = instance
 		}
 		args = append(args, "--units="+units, "--", selected)
-		r := link("go", "查看学校报价", "核对单价、周期和总额后可确认下单", cmdline(args...), func() {
+		r := primaryLink("go", "查看学校报价", "核对单价、周期和总额后可确认下单", cmdline(args...), func() {
 			if !renew && instance == "" {
 				w.notice = "请先填写实例名称。"
 				return
@@ -161,4 +174,7 @@ func (w *workspace) remoteOrderForm(renew bool, id, name, unit string) {
 		v.rows = append(v.rows, r)
 		return v
 	})
+	p := w.current()
+	p.nextKey = "go"
+	p.dirty = func() bool { return instance != "" || units != "1" }
 }

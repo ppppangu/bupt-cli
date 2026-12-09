@@ -34,6 +34,7 @@ type trialOptions struct {
 
 func copyTrial(in domain.TrialInput) domain.TrialInput {
 	in.Texts = slices.Clone(in.Texts)
+	in.Messages = slices.Clone(in.Messages)
 	in.Documents = slices.Clone(in.Documents)
 	return in
 }
@@ -83,7 +84,12 @@ func supportedModels(models []domain.PortalModel, kind string) []domain.PortalMo
 }
 func (w *workspace) chooseTrialModel() {
 	var p *page
-	p = queryPage(w, "在线调试", "bupt api model", "portal.read", map[string]any{"section": "model", "cached": w.Cached}, false, func(c domain.PortalPage) content { return w.trialTaskChoices(p, c.Models, nil) })
+	p = queryPage(w, "在线调试", "bupt api model", "portal.read", map[string]any{"section": "model", "cached": w.Cached}, false, func(c domain.PortalPage) content {
+		if len(c.Models) > 0 {
+			w.cachedModels = slices.Clone(c.Models)
+		}
+		return w.trialTaskChoices(p, c.Models, nil)
+	})
 	w.push(p)
 }
 func (w *workspace) trialTaskChoices(owner *page, catalog []domain.PortalModel, current *trialForm) content {
@@ -195,6 +201,7 @@ func (w *workspace) switchWorkbench(bench string, f *trialForm) {
 type savedTrial struct {
 	draft   *trialForm
 	outcome trialOutcome
+	turns   []chatTurn
 }
 
 func (w *workspace) draftSlot(f *trialForm) string {
@@ -202,10 +209,12 @@ func (w *workspace) draftSlot(f *trialForm) string {
 }
 func (w *workspace) resumeTrial(p *page, f *trialForm) {
 	last := trialOutcome{}
+	var turns []chatTurn
 	if saved, ok := w.trialDrafts[w.draftSlot(f)]; ok {
 		f.input = copyTrial(saved.draft.input)
 		f.key, f.keyName = saved.draft.key, saved.draft.keyName
 		last = saved.outcome
+		turns = slices.Clone(saved.turns)
 	} else {
 		saved := w.readDraft("model/" + w.draftSlot(f))
 		if !saved.Updated.IsZero() {
@@ -217,26 +226,70 @@ func (w *workspace) resumeTrial(p *page, f *trialForm) {
 			}
 		}
 	}
-	w.trialWorkspace(p, f, last)
+	w.trialWorkspaceWithTurns(p, f, last, turns)
 }
 func (w *workspace) openTrialForm(f *trialForm) {
-	last := w.trialDrafts[w.draftSlot(f)].outcome
-	w.trialWorkspace(nil, f, last)
+	saved := w.trialDrafts[w.draftSlot(f)]
+	w.trialWorkspaceWithTurns(nil, f, saved.outcome, saved.turns)
 }
-func (w *workspace) rememberTrial(f *trialForm, last trialOutcome) {
+func (w *workspace) rememberTrial(f *trialForm, last trialOutcome, turns ...chatTurn) {
 	if w.trialDrafts == nil {
 		w.trialDrafts = map[string]savedTrial{}
 	}
-	w.trialDrafts[w.draftSlot(f)] = savedTrial{draft: f.clone(), outcome: last}
+	w.trialDrafts[w.draftSlot(f)] = savedTrial{draft: f.clone(), outcome: last, turns: slices.Clone(turns)}
 }
 func (w *workspace) trialWorkspace(p *page, f *trialForm, last trialOutcome) {
+	w.trialWorkspaceWithTurns(p, f, last, w.trialDrafts[w.draftSlot(f)].turns)
+}
+func (w *workspace) trialWorkspaceWithTurns(p *page, f *trialForm, last trialOutcome, savedTurns []chatTurn) {
 	fresh := p == nil
 	if fresh {
 		p = &page{}
 	}
+	p.custom = nil
 	p.title, p.bench, p.command, p.queryMethod = "在线调试", "trial", "bupt help api model invoke --all", "portal.read"
 	p.filter, p.key, p.scroll, p.focus, p.reading = "", f.firstInput(), 0, 0, false
 	owner := w.bar.snapshot.CampusID
+	if f.template.Kind == "chat" {
+		cw := newChatWorkbench(p, f, savedTurns)
+		p.custom = cw
+		p.nextKey = ""
+		p.dirty = cw.Dirty
+		p.onLeave = func() {
+			if owner != w.bar.snapshot.CampusID {
+				return
+			}
+			cw.syncFormForExport()
+			w.rememberTrial(f, last, cw.turns...)
+		}
+		p.acceptDraft = func(d *trialForm) {
+			*f = *d
+		}
+		p.build = func() content { return content{} }
+		p.readNavigation = p.build
+		p.load = func(ctx context.Context) (func() content, error) {
+			var o trialOptions
+			if !w.Cached {
+				keys, e := w.readTrialPage(ctx, "key")
+				if e != nil {
+					o.keyProblem = readProblem(e)
+					return func() content { cw.opts = o; return content{} }, e
+				}
+				o.keys = keys.Keys
+				w.cachedKeys = slices.Clone(keys.Keys)
+			}
+			return func() content { cw.opts = o; cw.syncKeys(w); return content{} }, nil
+		}
+		if fresh {
+			w.push(p)
+		}
+		w.loadPage(p)
+		return
+	}
+	p.nextKey = "send"
+	p.dirty = func() bool {
+		return p.editor != nil
+	}
 	p.onLeave = func() {
 		if owner != w.bar.snapshot.CampusID {
 			return
@@ -256,6 +309,7 @@ func (w *workspace) trialWorkspace(p *page, f *trialForm, last trialOutcome) {
 				return render(o), e
 			}
 			o.keys = keys.Keys
+			w.cachedKeys = slices.Clone(keys.Keys)
 		}
 		return render(o), nil
 	}
@@ -264,18 +318,18 @@ func (w *workspace) trialWorkspace(p *page, f *trialForm, last trialOutcome) {
 	}
 	w.loadPage(p)
 }
-func (w *workspace) trialTextRow(key, title, text string, save func(string)) row {
+func (w *workspace) trialTextRow(key, title, text string, save func(string), submit func()) row {
 	display := strings.ReplaceAll(text, "\n", " ↵ ")
 	if display == "" {
 		display = "按 Enter 输入…"
 	}
-	r := navLink(key, title, display, "", func() { w.editTrialText(title, text, save) })
+	r := navLink(key, title, display, "", func() { w.editTrialTextWithSubmit(title, text, save, submit) })
 	r.verb = "编辑"
 	return r
 }
-func (w *workspace) trialTexts(v *content, items *[]string, noun string) {
+func (w *workspace) trialTexts(v *content, items *[]string, noun string, submit func()) {
 	for i, s := range *items {
-		v.rows = append(v.rows, w.trialTextRow(fmt.Sprintf("item-%d", i), fmt.Sprintf("%s %d", noun, i+1), s, func(s string) { (*items)[i] = s }))
+		v.rows = append(v.rows, w.trialTextRow(fmt.Sprintf("item-%d", i), fmt.Sprintf("%s %d", noun, i+1), s, func(s string) { (*items)[i] = s }, submit))
 	}
 	if len(*items) < domain.TrialItemLimit {
 		v.rows = append(v.rows, navLink("add", "添加"+noun, "", "", func() {
@@ -307,21 +361,35 @@ func (w *workspace) trialNumber(key, title string, current *int, minVal, maxVal 
 		})
 	})
 }
-func (w *workspace) trialInputRows(v *content, f *trialForm) {
+func (w *workspace) trialInputRows(v *content, f *trialForm, submit func()) {
 	switch f.template.Kind {
 	case "chat":
-		v.rows = append(v.rows, w.trialTextRow("prompt", "你的问题", f.input.Texts[0], f.saveQuestion))
+		prompt := ""
+		if len(f.input.Texts) > 0 {
+			prompt = f.input.Texts[0]
+		} else if len(f.input.Messages) > 0 {
+			for i := len(f.input.Messages) - 1; i >= 0; i-- {
+				if f.input.Messages[i].Role == "user" {
+					prompt = f.input.Messages[i].Content
+					break
+				}
+			}
+		}
+		v.rows = append(v.rows, w.trialTextRow("prompt", "你的问题", prompt, func(s string) {
+			f.input.Messages = nil
+			f.input.Texts = []string{s}
+		}, submit))
 	case "embedding":
 		if f.similarity {
 			for i, text := range f.input.Texts {
-				v.rows = append(v.rows, w.trialTextRow(fmt.Sprintf("item-%d", i), fmt.Sprintf("比较文本 %d", i+1), text, func(s string) { f.input.Texts[i] = s }))
+				v.rows = append(v.rows, w.trialTextRow(fmt.Sprintf("item-%d", i), fmt.Sprintf("比较文本 %d", i+1), text, func(s string) { f.input.Texts[i] = s }, submit))
 			}
 		} else {
-			w.trialTexts(v, &f.input.Texts, "文本")
+			w.trialTexts(v, &f.input.Texts, "文本", submit)
 		}
 	case "rerank":
-		v.rows = append(v.rows, w.trialTextRow("query", "检索问题", f.input.Query, func(s string) { f.input.Query = s }))
-		w.trialTexts(v, &f.input.Documents, "候选段落")
+		v.rows = append(v.rows, w.trialTextRow("query", "检索问题", f.input.Query, func(s string) { f.input.Query = s }, submit))
+		w.trialTexts(v, &f.input.Documents, "候选段落", submit)
 	}
 }
 
@@ -440,7 +508,12 @@ func (w *workspace) trialContent(p *page, f *trialForm, o trialOptions, last *tr
 			f.keyModels = k.Models
 		}
 	}
-	w.trialInputRows(&v, f)
+	sendAction := func() {
+		if !w.triggerPrimary(p) {
+			w.notice = "草稿已保存，请补全输入或选择可用密钥后发送"
+		}
+	}
+	w.trialInputRows(&v, f, sendAction)
 	ready := !w.Cached && !p.loading && o.keyProblem == "" && p.problemCode == "" && !w.needsLogin() && !w.bar.snapshot.Effective(time.Now()).ConsentRequired
 	send := row{key: "send", title: "发送请求", detail: "按用量计费"}
 	switch {
@@ -460,7 +533,7 @@ func (w *workspace) trialContent(p *page, f *trialForm, o trialOptions, last *tr
 		send.detail = "请先选择可用密钥"
 	default:
 		if _, e := f.model.TrialRequest(f.input); e == nil {
-			send = link("send", "发送请求", "按用量计费", cmdline(f.args(true)...), func() { w.submitTrial(p, f, last) })
+			send = primaryLink("send", "发送请求", "按用量计费", cmdline(f.args(true)...), func() { w.submitTrial(p, f, last) })
 			send.verb = "发送"
 		} else {
 			send.detail = "请先补全输入"

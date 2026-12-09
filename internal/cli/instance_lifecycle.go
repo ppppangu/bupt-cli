@@ -63,7 +63,7 @@ func (a *app) createInstanceCommand() *cobra.Command {
 	addResourceFlags(cmd)
 	addTaskFlags(cmd)
 	f := cmd.Flags()
-	allocate := f.Bool("allocate-only", false, "仅申请或分配，仍可能产生预留及存储费用")
+	allocate := f.Bool("allocate-only", false, domain.BillingNoticeAllocateOnly)
 	rate := f.String("max-points-per-day", "", "授权学校日价上限（积分/天）")
 	f.String("node", "", "选择 SSH 节点")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {

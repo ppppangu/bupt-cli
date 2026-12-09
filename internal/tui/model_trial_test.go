@@ -60,11 +60,44 @@ func TestTypeAndSendOwnTextInTUI(t *testing.T) {
 			case "rerank":
 				click(t, w, "query")
 			case "chat":
-				click(t, w, "prompt")
-				trialKey(w, tcell.KeyCtrlD)
-				if p.submitting {
-					t.Fatal("editor submitted empty input")
+				cw := p.custom.(*chatWorkbench)
+				// Empty Enter must not send.
+				trialKey(w, tcell.KeyEnter)
+				if p.submitting || len(sent) > 0 {
+					t.Fatal("chat workbench submitted empty input")
 				}
+				w.paste = true
+				typeTrialText(w, "是我输入的\n下一行")
+				w.paste = false
+				if p.submitting || len(sent) > 0 {
+					t.Fatal("paste submitted chat prompt")
+				}
+				trialKey(w, tcell.KeyEnter)
+				if !p.submitting {
+					t.Fatal("explicit Enter did not submit chat turn")
+				}
+				in := <-sent
+				if strings.Join(in.Texts, "") != "是我输入的\n下一行" {
+					t.Fatal(in)
+				}
+				close(release)
+				waitFor(t, w, func() bool { return !p.submitting })
+				if w.current() != p || len(cw.turns) != 1 || cw.turns[0].assistant != "模型回复在这里" {
+					t.Fatalf("chat turn missing reply: %+v", cw.turns)
+				}
+				trialKey(w, tcell.KeyEscape) // browse mode
+				w.refresh()
+				waitFor(t, w, func() bool { return !p.loading })
+				calls := 0
+				for _, c := range f.observed() {
+					if c.method == "portal.trial" {
+						calls++
+					}
+				}
+				if calls != 1 {
+					t.Fatal("extra paid calls", calls)
+				}
+				return
 			}
 			if w.current().editor == nil || string(w.current().editor.text) != "" {
 				t.Fatal("input is not an empty editable field")
@@ -85,7 +118,7 @@ func TestTypeAndSendOwnTextInTUI(t *testing.T) {
 				}
 				click(t, w, "send")
 			} else {
-				trialKey(w, tcell.KeyEscape)
+				trialKey(w, tcell.KeyCtrlS)
 				row, _ := objectRow(t, w, "send")
 				if row.open == nil {
 					t.Fatal("valid draft cannot send")
@@ -149,20 +182,21 @@ func TestOfflineTrialCanEditButCannotSend(t *testing.T) {
 	w := fixtureWorkspace(t, b)
 	w.Cached = true
 	w.modelPlayground(m, tpl)
-	waitFor(t, w, func() bool { return !w.current().loading })
-	for _, r := range w.view(w.current()).rows {
-		if r.key == "send" && r.open != nil {
-			t.Fatal("cached mode offered a submission")
-		}
+	p := w.current()
+	waitFor(t, w, func() bool { return !p.loading })
+	cw := p.custom.(*chatWorkbench)
+	if ok, _ := cw.canSend(w); ok {
+		t.Fatal("cached mode allowed sending")
 	}
-	click(t, w, "prompt")
-	typeTrialText(w, "跳过\n保存")
-	trialKey(w, tcell.KeyCtrlD)
-	if w.current().editor == nil || w.current().submitting {
+	navType(w, "跳过")
+	trialKey(w, tcell.KeyCtrlJ)
+	navType(w, "保存")
+	trialKey(w, tcell.KeyEnter)
+	if p.submitting {
 		t.Fatal("cached keyboard send")
 	}
-	trialKey(w, tcell.KeyCtrlS)
-	click(t, w, "code")
+	trialKey(w, tcell.KeyEscape) // browse mode
+	navType(w, "g")              // export code
 	waitFor(t, w, func() bool { return !w.current().loading })
 	click(t, w, "format")
 	click(t, w, "json")
@@ -188,11 +222,11 @@ func TestChatChoosesKeyAndRechecksBeforeSending(t *testing.T) {
 	w.screen.(tcell.SimulationScreen).SetSize(60, 24)
 	w.modelPlayground(model, template)
 	p := w.current()
-	click(t, w, "prompt")
-	typeTrialText(w, "课堂提问")
-	trialKey(w, tcell.KeyEscape)
+	cw := p.custom.(*chatWorkbench)
+	navType(w, "课堂提问")
 	waitFor(t, w, func() bool { return !p.loading })
-	click(t, w, "key")
+	trialKey(w, tcell.KeyEscape) // browse mode
+	navType(w, "k")              // open key picker
 	if !w.current().overlay {
 		t.Fatal("key is not a local picker")
 	}
@@ -200,20 +234,20 @@ func TestChatChoosesKeyAndRechecksBeforeSending(t *testing.T) {
 	if w.current() != p {
 		t.Fatal("cancel changed location")
 	}
-	click(t, w, "key")
+	navType(w, "k")
 	click(t, w, "B")
 	if w.current() != p {
 		t.Fatal("applying a key required a second back")
 	}
 	w.bar.snapshot.Platform = "expired"
-	if r, _ := objectRow(t, w, "send"); r.open != nil {
+	if ok, _ := cw.canSend(w); ok {
 		t.Fatal("stale authorization")
 	}
 	w.bar.snapshot = positiveFrame(w.Config.Selected)
-	if r, _ := objectRow(t, w, "prompt"); r.detail != "课堂提问" {
-		t.Fatal(r)
+	if cw.composerText() != "课堂提问" {
+		t.Fatal(cw.composerText())
 	}
-	click(t, w, "send")
+	trialKey(w, tcell.KeyF2)
 	waitFor(t, w, func() bool { return !p.submitting })
 	if w.current() != p {
 		t.Fatal("result replaced workbench")
@@ -249,20 +283,18 @@ func TestPlaygroundShortcutAndKeyCreationReturnToDraft(t *testing.T) {
 		return page, nil
 	}}
 	w := fixtureWorkspace(t, f)
-	click(t, w, "api")
-	waitFor(t, w, func() bool { return !w.current().loading })
 	click(t, w, "trial")
 	waitFor(t, w, func() bool { return !w.current().loading })
 	click(t, w, "chat")
 	p := w.current()
-	click(t, w, "prompt")
-	typeTrialText(w, "我的草稿")
-	trialKey(w, tcell.KeyEscape)
+	cw := p.custom.(*chatWorkbench)
+	navType(w, "我的草稿")
 	waitFor(t, w, func() bool { return !p.loading })
-	if r, _ := objectRow(t, w, "send"); r.open != nil {
+	if ok, _ := cw.canSend(w); ok {
 		t.Fatal("send without key")
 	}
-	click(t, w, "create-key")
+	trialKey(w, tcell.KeyEscape) // browse mode
+	navType(w, "k")              // no usable key -> opens key creation directly
 	waitFor(t, w, func() bool { return !w.current().loading })
 	click(t, w, "name")
 	typeTrialText(w, "new")
@@ -270,13 +302,8 @@ func TestPlaygroundShortcutAndKeyCreationReturnToDraft(t *testing.T) {
 	click(t, w, "preview")
 	click(t, w, "submit")
 	waitFor(t, w, func() bool { return w.current() == p && !p.loading })
-	var draft, key bool
-	for _, r := range w.view(p).rows {
-		draft = draft || r.key == "prompt" && strings.Contains(r.detail, "我的草稿")
-		key = key || r.key == "key" && r.detail == "new"
-	}
-	if !draft || !key || p.editor != nil || w.current() != p {
-		t.Fatal("new key did not return to saved input", draft, key)
+	if cw.composerText() != "我的草稿" || cw.form.keyName != "new" || w.current() != p {
+		t.Fatalf("new key did not return to saved input: draft=%q key=%q", cw.composerText(), cw.form.keyName)
 	}
 }
 
@@ -305,44 +332,31 @@ func TestTrialPurposesSwitchModelAndKeepDraft(t *testing.T) {
 	}
 	click(t, w, "chat-A")
 	p := w.current()
-	click(t, w, "prompt")
+	cw := p.custom.(*chatWorkbench)
 	waitFor(t, w, func() bool { return !p.loading })
-	typeTrialText(w, "你好\n第二段")
-	trialKey(w, tcell.KeyDown)
-	trialKey(w, tcell.KeyRight)
-	if w.current().editor == nil || !w.current().editor.done {
-		t.Fatal("expected the local finish-editing choice")
+	navType(w, "你好")
+	trialKey(w, tcell.KeyCtrlJ)
+	navType(w, "第二段")
+	if ok, _ := cw.canSend(w); !ok {
+		t.Fatal("completed draft should allow explicit send with authorized key")
 	}
-	trialKey(w, tcell.KeyEnter)
-	if w.current().editor != nil {
-		t.Fatal("Enter on the finish choice should return to the draft")
-	}
-	if _, ok := findPortalRow(w.view(p), "send"); !ok {
-		t.Fatal("completed draft should offer explicit send with the authorized key")
-	}
-	click(t, w, "model")
+	trialKey(w, tcell.KeyEscape) // browse mode
+	navType(w, "m")              // switch model
 	click(t, w, "chat-B")
-	v := w.view(p)
-	question, _ := findPortalRow(v, "prompt")
-	send, _ := findPortalRow(v, "send")
-	_, create := findPortalRow(v, "create-key")
-	if !strings.Contains(question.detail, "你好 ↵ 第二段") || send.open != nil || !create {
-		t.Fatal("new model did not retain input or recheck Key scope", question.detail, send, create)
+	if cw.composerText() != "你好\n第二段" {
+		t.Fatal("new model did not retain draft", cw.composerText())
 	}
-	click(t, w, "prompt")
-	typeTrialText(w, "。")
-	trialKey(w, tcell.KeyCtrlD)
-	if w.current().editor == nil {
-		t.Fatal("editor offered the previous model's send shortcut")
+	if ok, _ := cw.canSend(w); ok {
+		t.Fatal("new model with unauthorized key should not be sendable")
 	}
+	navType(w, "i")
+	navType(w, "。")
 	trialKey(w, tcell.KeyEscape)
-	click(t, w, "model")
+	navType(w, "m")
 	click(t, w, "chat-A")
-	v = w.view(p)
-	key, _ := findPortalRow(v, "key")
-	question, _ = findPortalRow(v, "prompt")
-	if !strings.HasSuffix(question.detail, "。") || key.detail != "课程 A" {
-		t.Fatal("returning from editor or model selection lost the draft or its allowed key")
+	cw.syncKeys(w)
+	if !strings.HasSuffix(cw.composerText(), "。") || cw.form.keyName != "课程 A" {
+		t.Fatalf("returning from model switch lost draft or key: draft=%q key=%q", cw.composerText(), cw.form.keyName)
 	}
 }
 
@@ -381,38 +395,39 @@ func TestChatSampleAndUncertainCallLinkToUsage(t *testing.T) {
 	w := fixtureWorkspace(t, b)
 	w.modelPlayground(m, tpl)
 	form := w.current()
+	cw := form.custom.(*chatWorkbench)
 	waitFor(t, w, func() bool { return !form.loading })
-	click(t, w, "sample")
-	click(t, w, "prompt")
-	if string(form.editor.text) != tpl.Sample.Texts[0] {
-		t.Fatal("empty sample missing")
+	trialKey(w, tcell.KeyEscape) // browse mode
+	navType(w, "e")              // fill sample (empty -> fills directly & focuses composer)
+	if cw.composerText() != tpl.Sample.Texts[0] {
+		t.Fatal("empty sample missing", cw.composerText())
 	}
-	typeTrialText(w, "！")
-	navPress(w, tcell.KeyEscape)
-	click(t, w, "sample")
+	navType(w, "！")
+	trialKey(w, tcell.KeyEscape) // browse mode
+	navType(w, "e")              // non-empty -> asks confirmation overlay
 	if !w.current().overlay {
 		t.Fatal("overwrote existing input")
 	}
 	navPress(w, tcell.KeyEscape)
-	if r, _ := objectRow(t, w, "prompt"); r.detail != tpl.Sample.Texts[0]+"！" {
-		t.Fatal(r)
+	if cw.composerText() != tpl.Sample.Texts[0]+"！" {
+		t.Fatal(cw.composerText())
 	}
-	click(t, w, "send")
+	trialKey(w, tcell.KeyF2)
 	waitFor(t, w, func() bool { return !form.submitting })
-	if w.current() != form || !strings.Contains(w.view(form).panelTitle, "结果未知") {
-		t.Fatal("unknown outcome not shown in place")
+	if w.current() != form || cw.pendingUnknown() == nil {
+		t.Fatal("unknown outcome not tracked in place")
 	}
-	if r, _ := objectRow(t, w, "send"); r.open != nil {
-		t.Fatal("offered immediate duplicate")
+	if ok, _ := cw.canSend(w); ok {
+		t.Fatal("offered immediate duplicate while unknown outcome pending")
 	}
-	click(t, w, "usage")
+	navType(w, "u") // check recent usage
 	waitFor(t, w, func() bool { return !w.current().loading })
 	click(t, w, "ack")
 	if w.current() != form {
 		t.Fatal("did not return to workbench")
 	}
-	if r, _ := objectRow(t, w, "send"); r.open == nil {
-		t.Fatal("manual sending still blocked")
+	if ok, _ := cw.canSend(w); !ok {
+		t.Fatal("manual sending still blocked after acknowledgment")
 	}
 	calls := b.observed()
 	if len(calls) != 3 || calls[1].method != "portal.trial" || calls[2].params["days"] != float64(7) {
@@ -440,20 +455,18 @@ func TestInterruptedWaitAndRejectedKeyHaveDistinctRetryBehavior(t *testing.T) {
 			w := fixtureWorkspace(t, b)
 			w.modelPlayground(m, template)
 			p := w.current()
+			cw := p.custom.(*chatWorkbench)
 			waitFor(t, w, func() bool { return !p.loading })
-			click(t, w, "sample")
-			click(t, w, "send")
+			trialKey(w, tcell.KeyEscape)
+			navType(w, "e")
+			trialKey(w, tcell.KeyEnter)
 			<-started
 			if interrupted {
 				trialKey(w, tcell.KeyCtrlC)
 			}
 			waitFor(t, w, func() bool { return !p.submitting })
-			v := w.view(p)
-			if w.current() != p || w.quit || strings.Contains(v.panelTitle, "结果未知") != interrupted {
-				t.Fatalf("wrong disposition %q", v.panelTitle)
-			}
-			if _, ok := findPortalRow(v, "usage"); ok != interrupted {
-				t.Fatal("incorrect usage recovery")
+			if w.current() != p || w.quit || (cw.pendingUnknown() != nil) != interrupted {
+				t.Fatalf("wrong disposition unknown=%v interrupted=%v", cw.pendingUnknown() != nil, interrupted)
 			}
 			if len(b.observed()) != 2 {
 				t.Fatal("automatic resubmission")
@@ -481,14 +494,13 @@ func TestChangingTasksInPlacePreservesDraftAndFitsTerminal(t *testing.T) {
 	}
 	click(t, w, "chat")
 	settle()
-	click(t, w, "prompt")
-	typeTrialText(w, "保留的问题")
-	trialKey(w, tcell.KeyEscape)
-	click(t, w, "task")
+	navType(w, "保留的问题")
+	trialKey(w, tcell.KeyEscape) // browse mode
+	navType(w, "t")              // change task
 	click(t, w, "similarity")
 	settle()
-	if w.current() != p {
-		t.Fatal("switching tasks grew the navigation stack")
+	if w.current() != p || p.custom != nil {
+		t.Fatal("switching tasks grew the navigation stack or kept chat custom view")
 	}
 	click(t, w, "sample")
 	click(t, w, "send")
@@ -505,7 +517,7 @@ func TestChangingTasksInPlacePreservesDraftAndFitsTerminal(t *testing.T) {
 			return s.String()
 		}
 		if !strings.Contains(full(), "余弦相似度  0.0000") || !strings.Contains(full(), "发送请求") {
-			t.Fatalf("missing action or result at %d columns\\n%s", columns, full())
+			t.Fatalf("missing action or result at %d columns\n%s", columns, full())
 		}
 		click(t, w, "item-0")
 		w.draw()
@@ -517,10 +529,12 @@ func TestChangingTasksInPlacePreservesDraftAndFitsTerminal(t *testing.T) {
 	click(t, w, "task")
 	click(t, w, "chat")
 	settle()
-	if r, _ := objectRow(t, w, "prompt"); r.detail != "保留的问题" {
-		t.Fatal("switch back lost its previous draft", r)
+	cw := p.custom.(*chatWorkbench)
+	if cw.composerText() != "保留的问题" {
+		t.Fatal("switch back lost its previous draft", cw.composerText())
 	}
-	trialKey(w, tcell.KeyEscape)
+	trialKey(w, tcell.KeyEscape) // exit composer to browse mode
+	trialKey(w, tcell.KeyEscape) // back to root
 	if w.current() != root {
 		t.Fatal("Esc returned to a spent task picker")
 	}

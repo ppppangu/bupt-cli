@@ -174,10 +174,7 @@ func (a *app) exportPortalKey() *cobra.Command {
 }
 
 func point(n *float64) string {
-	if n == nil {
-		return "—"
-	}
-	return fmt.Sprint(*n)
+	return domain.FormatPoints(n)
 }
 func (a *app) displayPortal(v domain.PortalPage, target string) error {
 	if a.field == "balance" {

@@ -62,7 +62,7 @@ func (c *Controller) priceCreate(ctx context.Context, profile string, p Params, 
 		preview["points_per_day"] = raw
 		preview["spec_id"] = spec
 		preview["allocate_only"] = p.Bool("allocate_only")
-		preview["billing_start"] = "学校未公布确切起点。预留建立或保留存储时即可产生费用，以学校账单为准。"
+		preview["billing_start"] = domain.BillingNoticeCreate
 	} else if price.Cmp(cap) > 0 {
 		return domain.E("COST_LIMIT_EXCEEDED", "学校最新日价 "+raw+" 积分超过本次授权，请重新预览")
 	}
@@ -112,7 +112,7 @@ func (c *Controller) priceRestore(ctx context.Context, profile string, p Params,
 	}
 	err = c.priceCreate(ctx, profile, p, target, preview)
 	if err == nil && preview != nil {
-		preview["billing_start"] = "分配算力或保留磁盘都可能产生费用。计费起点和金额以学校账单为准。"
+		preview["billing_start"] = domain.BillingNoticeRestore
 	}
 	return hash, err
 }

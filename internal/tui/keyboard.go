@@ -2,12 +2,117 @@ package tui
 
 import (
 	"slices"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/uniseg"
 )
+
+// reservedGlobalRune lists runes reserved for workspace-wide navigation so
+// page-local row hotkeys never shadow movement, refresh, search, or tab keys.
+func reservedGlobalRune(r rune) bool {
+	switch r {
+	case '1', '2', '3', '4', '5', 'j', 'k', 'q', 'r', '/', '?', '[', ']':
+		return true
+	}
+	return false
+}
+
+func filterRows(rows []row, query string) []row {
+	filtered := make([]row, 0, len(rows))
+	var pendingSection *row
+	sectionMatched := false
+	for i := range rows {
+		r := rows[i]
+		if r.kind == rowSection {
+			sec := r
+			pendingSection = &sec
+			sectionMatched = r.matches(query)
+			continue
+		}
+		if sectionMatched || r.matches(query) {
+			if pendingSection != nil {
+				filtered = append(filtered, *pendingSection)
+				pendingSection = nil
+			}
+			filtered = append(filtered, r)
+		}
+	}
+	return filtered
+}
+
+func rowHotkeySummary(rows []row) string {
+	var parts []string
+	seen := map[rune]bool{}
+	for _, r := range rows {
+		if r.hotkey == 0 || r.open == nil || seen[r.hotkey] {
+			continue
+		}
+		seen[r.hotkey] = true
+		label := r.verb
+		if label == "" {
+			label = strings.TrimSpace(r.title)
+		}
+		parts = append(parts, string(r.hotkey)+" "+label)
+	}
+	return strings.Join(parts, "  ")
+}
+
+func (w *workspace) hasDirtyPage() bool {
+	for _, p := range w.allPages() {
+		if p.submitting || p.unsubmitted || (p.dirty != nil && p.dirty()) || (p.custom != nil && p.custom.Dirty()) {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *workspace) requestQuit() {
+	if p := w.current(); p.quitConfirm {
+		w.quit = true
+		return
+	}
+	if !w.hasDirtyPage() {
+		w.quit = true
+		return
+	}
+	reason := "当前有尚未提交的表单或编辑内容，退出工作台会丢失未提交状态。"
+	for _, p := range w.allPages() {
+		if p.submitting {
+			reason = "请求已经发出，正在等待回执。退出工作台不会撤销已提交的操作。"
+			break
+		}
+	}
+	confirm := &page{
+		title:       "确认退出工作台？",
+		overlay:     true,
+		quitConfirm: true,
+		build: func() content {
+			stay := link("stay", "留在当前页", "继续编辑或等待回执", "", w.back)
+			stay.verb = "继续"
+			leave := dangerLink("quit", "确认退出", "关闭工作台终端界面", "", func() { w.quit = true })
+			leave.hotkey = 'y'
+			leave.verb = "退出"
+			return content{facts: []string{reason}, rows: []row{stay, leave}}
+		},
+	}
+	w.push(confirm)
+}
+
+func (w *workspace) triggerPrimary(p *page) bool {
+	if p.nextKey == "" || p.build == nil || p.loading || p.problem != "" || p.blockedByLogin || p.submitting {
+		return false
+	}
+	for _, r := range p.build().rows {
+		if r.key == p.nextKey && r.open != nil {
+			r.open()
+			return true
+		}
+	}
+	return false
+}
 
 func actionFrom(rows []row, i, direction int) int {
 	for ; i >= 0 && i < len(rows); i += direction {
@@ -124,12 +229,24 @@ func (w *workspace) mouse(e *tcell.EventMouse) {
 	if w.input != nil || w.filtering {
 		return
 	}
+	if p.custom != nil {
+		if pressed && !p.overlay && w.handleTabClick(x, y) {
+			return
+		}
+		if pressed && len(w.pages) > 1 && x >= 0 && x < 4 && (y == 0 && len(w.tabHits) == 0 || y == 1 && len(w.tabHits) > 0) {
+			w.back()
+			return
+		}
+		p.custom.HandleMouse(w, e)
+		return
+	}
 	switch {
 	case buttons&tcell.WheelDown != 0:
 		w.travel(1)
 	case buttons&tcell.WheelUp != 0:
 		w.travel(-1)
-	case pressed && w.listHeight > 0 && y == 0 && x >= 0 && x < 4 && len(w.pages) > 1:
+	case pressed && !p.overlay && w.handleTabClick(x, y):
+	case pressed && w.listHeight > 0 && len(w.pages) > 1 && x >= 0 && x < 4 && (y == 0 && len(w.tabHits) == 0 || y == 1 && len(w.tabHits) > 0):
 		w.back()
 	case pressed && y >= w.listTop && y < w.listTop+w.listHeight && x >= w.listLeft && x < w.listRight:
 		i := w.firstRow + y - w.listTop
@@ -153,6 +270,11 @@ func (w *workspace) handleKey(e *tcell.EventKey) {
 		w.trialEditKey(e)
 		return
 	}
+	if w.input == nil && !w.filtering && w.current().custom != nil {
+		if w.current().custom.HandleKey(w, e) {
+			return
+		}
+	}
 	if w.paste && ((w.input == nil && !w.filtering) || e.Key() != tcell.KeyRune) {
 		return
 	}
@@ -170,6 +292,10 @@ func (w *workspace) handleKey(e *tcell.EventKey) {
 	}
 	if w.filtering && w.current().nextKey != "" && e.Key() == tcell.KeyF2 {
 		w.filtering = false
+	}
+	if e.Key() == tcell.KeyCtrlK && w.input == nil && !w.current().submitting {
+		w.openCommandPalette()
+		return
 	}
 	if w.input != nil || w.filtering {
 		w.handleText(e)
@@ -194,14 +320,7 @@ func (w *workspace) handleKey(e *tcell.EventKey) {
 	}
 	switch e.Key() {
 	case tcell.KeyF2:
-		if p.nextKey != "" && p.build != nil && !p.loading && p.problem == "" && !p.blockedByLogin {
-			for _, r := range p.build().rows {
-				if r.key == p.nextKey && r.open != nil {
-					r.open()
-					break
-				}
-			}
-		}
+		w.triggerPrimary(p)
 	case tcell.KeyUp:
 		w.travel(-1)
 	case tcell.KeyDown:
@@ -250,8 +369,8 @@ func (w *workspace) handleKey(e *tcell.EventKey) {
 	case tcell.KeyBackspace, tcell.KeyBackspace2:
 		if p.filter != "" {
 			w.clearFilter(p)
-		} else {
-			w.back()
+		} else if len(w.pages) > 1 {
+			w.notice = "按 Esc 返回上一级"
 		}
 	case tcell.KeyLeft:
 		p.interacted = true
@@ -259,25 +378,55 @@ func (w *workspace) handleKey(e *tcell.EventKey) {
 			w.back()
 		}
 	case tcell.KeyRune:
-		id := p.shortcuts[e.Rune()]
-		if len(w.pages) == 1 {
-			id = map[rune]string{'R': "api", 'S': "compute", 'U': "usage", '?': "tutorial"}[e.Rune()]
+		r := e.Rune()
+		if p.quitConfirm {
+			switch r {
+			case 'q', 'y', 'Y':
+				w.quit = true
+			case 'n', 'N':
+				w.back()
+			}
+			return
 		}
-		if id != "" {
+		if !p.overlay && len(w.tabs) > 0 && r >= '1' && r <= rune('0'+len(w.tabs)) {
+			w.switchTab(int(r - '1'))
+			return
+		}
+		if !p.overlay && p.stepSubView != nil {
+			if r == '[' {
+				p.stepSubView(-1)
+				return
+			}
+			if r == ']' {
+				p.stepSubView(1)
+				return
+			}
+		}
+		if id := p.shortcuts[r]; id != "" {
 			v := w.view(p)
-			for i, r := range v.rows {
-				if r.key == id && r.open != nil {
+			for i, item := range v.rows {
+				if item.key == id && item.open != nil {
 					p.selectRow(v.rows, i)
 					w.activate()
 					return
 				}
 			}
 		}
-		switch e.Rune() {
+		if !reservedGlobalRune(r) {
+			v := w.view(p)
+			for i, item := range v.rows {
+				if item.hotkey == r && item.open != nil {
+					p.selectRow(v.rows, i)
+					w.activate()
+					return
+				}
+			}
+		}
+		switch r {
 		case 'q':
-			w.quit = true
+			w.requestQuit()
 		case ' ':
-			if r := p.selected(w.view(p)); r != nil && (r.verb == "勾选" || r.verb == "取消勾选") {
+			if item := p.selected(w.view(p)); item != nil && (item.verb == "勾选" || item.verb == "取消勾选") {
 				w.activate()
 			}
 		case 'j':
@@ -348,6 +497,16 @@ func (w *workspace) handleText(e *tcell.EventKey) {
 		} else {
 			p.filter, p.key, p.focus, p.scroll, p.reading = p.searchStart.query, p.searchStart.key, p.searchStart.focus, p.searchStart.scroll, p.searchStart.reading
 			w.filtering = false
+		}
+		return
+	case tcell.KeyUp, tcell.KeyCtrlP:
+		if w.input == nil && p.overlay {
+			w.travel(-1)
+		}
+		return
+	case tcell.KeyDown, tcell.KeyCtrlN:
+		if w.input == nil && p.overlay {
+			w.travel(1)
 		}
 		return
 	case tcell.KeyLeft:

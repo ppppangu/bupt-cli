@@ -65,10 +65,15 @@ func (s *tuiSchool) RunModelTrial(_ context.Context, base string, r domain.Trial
 	defer s.mu.Unlock()
 	messages, ok := r.Body["messages"].([]map[string]string)
 	if base != "https://myai.bupt.edu.cn/llm-gw/v1" || r.Path != "/chat/completions" || r.Model != "fixture-chat" ||
-		(key != "fixture-private-primary" && key != "fixture-private-backup") || !ok || len(messages) != 1 || messages[0]["role"] != "user" {
+		(key != "fixture-private-primary" && key != "fixture-private-backup") || !ok || len(messages) == 0 || messages[len(messages)-1]["role"] != "user" {
 		return domain.TrialResult{}, domain.E("FIXTURE_MISMATCH", "错误的模型、授权或请求正文")
 	}
-	prompt := messages[0]["content"]
+	prompt := messages[len(messages)-1]["content"]
+	if prompt == "second-question" {
+		if len(messages) != 3 || messages[0]["content"] != "first-question" || messages[1]["role"] != "assistant" || messages[1]["content"] != "answer-to-first-question" {
+			return domain.TrialResult{}, domain.E("FIXTURE_MISMATCH", "多轮对话上下文未随后续问题一起发送")
+		}
+	}
 	s.input = append(s.input, prompt)
 	switch prompt {
 	case "unknown-response":
@@ -90,6 +95,30 @@ func (s *tuiSchool) RunModelTrial(_ context.Context, base string, r domain.Trial
 	default:
 		return domain.TrialResult{}, domain.E("FIXTURE_MISMATCH", "草稿错误或空输入抵达网关")
 	}
+}
+
+type streamingTuiSchool struct {
+	*tuiSchool
+}
+
+func (s *streamingTuiSchool) StreamModelTrial(ctx context.Context, base string, r domain.TrialRequest, key string, onDelta func(domain.TrialDelta) error) (domain.TrialResult, error) {
+	res, err := s.RunModelTrial(ctx, base, r, key)
+	if err != nil {
+		return domain.TrialResult{}, err
+	}
+	if mid := len(res.Answer) / 2; mid > 0 {
+		if err := onDelta(domain.TrialDelta{Text: res.Answer[:mid]}); err != nil {
+			return domain.TrialResult{}, err
+		}
+		if err := onDelta(domain.TrialDelta{Text: res.Answer[mid:], Finish: "stop"}); err != nil {
+			return domain.TrialResult{}, err
+		}
+	} else if res.Answer != "" {
+		if err := onDelta(domain.TrialDelta{Text: res.Answer, Finish: "stop"}); err != nil {
+			return domain.TrialResult{}, err
+		}
+	}
+	return res, nil
 }
 
 func (s *tuiSchool) ComputePage(_ context.Context, section string, page, limit int, _ string) (platform.ComputePage, error) {
@@ -200,7 +229,7 @@ func TestTUISingleSessionPTY(t *testing.T) {
 		{ID: "primary", Name: "Primary key", Status: "active", Models: []string{"fixture-chat"}},
 		{ID: "backup", Name: "Backup key", Status: "active", Models: []string{"fixture-chat"}},
 	}}
-	ctx, bin, configFile, socket, dir, ssh := serveTerminalFixture(t, c, adapter, adapter, "")
+	ctx, bin, configFile, socket, dir, ssh := serveTerminalFixture(t, c, adapter, &streamingTuiSchool{tuiSchool: adapter}, "")
 	driver := exec.CommandContext(ctx, python, "../../scripts/check_tui_session.py", bin, configFile, socket, dir)
 	if out, err := driver.CombinedOutput(); err != nil {
 		t.Fatalf("PTY: %v\n%s", err, out)

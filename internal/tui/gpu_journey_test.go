@@ -32,7 +32,6 @@ func TestInstancesSSHUsesVerifiedInstanceAndNode(t *testing.T) {
 	var action TerminalAction
 	w.Foreground = func(_ context.Context, request TerminalAction) error { action = request; return nil }
 	w.computeHome()
-	click(t, w, "instances")
 	w.draw()
 	navType(w, "/连接 gpu-dev")
 	navPress(w, tcell.KeyEnter)
@@ -88,7 +87,6 @@ func TestInstanceListShowsSSHAndExpiryAtEveryWidth(t *testing.T) {
 	i.State, i.ExpiresAt, i.Nodes = "running", expires, []domain.Node{{ID: "7", Name: "worker"}}
 	w.report.Routes = []domain.Route{{InstanceID: i.ID, NodeID: "7", State: "ready"}}
 	w.computeHome()
-	click(t, w, "instances")
 	for _, cols := range []int{120, 80, 60} {
 		w.screen.(tcell.SimulationScreen).SetSize(cols, 24)
 		w.draw()
@@ -136,7 +134,6 @@ func TestReallocateComputeExplainsPriceAndNextSSHStep(t *testing.T) {
 	w := fixtureWorkspace(t, backend)
 	w.report.Instances = []domain.Instance{instance}
 	w.computeHome()
-	click(t, w, "instances")
 	screen := w.screen.(tcell.SimulationScreen)
 	for _, width := range []int{60, 80} {
 		screen.SetSize(width, 24)
@@ -158,8 +155,9 @@ func TestReallocateComputeExplainsPriceAndNextSSHStep(t *testing.T) {
 
 	w.report.Instances[0] = instance
 	v := w.view(page)
-	if len(v.rows) == 0 || v.rows[0].title != "重新分配算力" ||
-		!strings.Contains(v.rows[0].detail, "分配后可启动并连接 SSH") || !strings.Contains(v.facts[0], "算力未分配") {
+	firstIdx := actionFrom(v.rows, 0, 1)
+	if firstIdx < 0 || v.rows[firstIdx].title != "重新分配算力" ||
+		!strings.Contains(v.rows[firstIdx].detail, "分配后可启动并连接 SSH") || !strings.Contains(v.facts[0], "算力未分配") {
 		t.Fatalf("instance detail does not show the first step: %+v", v)
 	}
 	click(t, w, "restore")
@@ -308,7 +306,7 @@ func TestFirstInstanceFromKeyboardKeepsTemplateAndPreviewsBeforeCreating(t *test
 	w.report.Instances = nil
 	w.Config.Policy.MaxRuntime = ""
 	press := func(k tcell.Key) { w.handleKey(tcell.NewEventKey(k, 0, 0)) }
-	click(t, w, "compute") // First Enter from the home screen.
+	navType(w, "2") // Switch directly to compute tab.
 	if got := w.view(w.current()).rows[w.current().focus].key; got != "new" {
 		t.Fatalf("first compute action: %s", got)
 	}
@@ -477,7 +475,6 @@ func TestManagedCountdownUsesCurrentCycleAndEarlierBoundary(t *testing.T) {
 		}
 	}
 	w.computeHome()
-	click(t, w, "instances")
 	w.screen.(tcell.SimulationScreen).SetSize(60, 24)
 	w.draw()
 	if !strings.Contains(navLine(w, w.listTop), "30 分钟后停止并释放") {
@@ -600,7 +597,6 @@ func TestUploadRunAndReadOutputOnSelectedInstance(t *testing.T) {
 	var transfer TerminalAction
 	w.Foreground = func(_ context.Context, action TerminalAction) error { transfer = action; return nil }
 	w.computeHome()
-	click(t, w, "instances")
 	click(t, w, "101")
 	origin := w.current()
 	click(t, w, "upload")
@@ -687,7 +683,7 @@ func TestAllocationWaitsForSnapshotThenTracksStopOnSameInstance(t *testing.T) {
 	click(t, w, "submit")
 	waitFor(t, w, func() bool { return w.current().bench == "instance" && !w.refreshing })
 	p := w.current()
-	if len(w.pages) != 3 || w.pages[1] != list || !strings.Contains(strings.Join(w.view(p).facts, " "), "等待学校") || !p.watch {
+	if len(w.pages) != 2 || w.pages[0] != list || !strings.Contains(strings.Join(w.view(p).facts, " "), "等待学校") || !p.watch {
 		t.Fatal("missing scoped wait state", p, w.pages)
 	}
 	update := func(state string, alloc, stopped bool) {

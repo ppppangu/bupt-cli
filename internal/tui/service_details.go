@@ -20,10 +20,12 @@ func (w *workspace) lifecycleRows(v *content, i domain.Instance) {
 		}))
 	}
 	if i.State == "running" || i.Reserved || i.Managed {
-		v.rows = append(v.rows, link("down", "停止并归还算力", "保留实例磁盘", cmdline("compute", "lease", "end", id, "--cleanup", "release"), func() { w.endReview(i) }))
+		down := withHotkey(dangerLink("down", "停止并归还算力", "计算资源停止计费，保留实例磁盘", cmdline("compute", "lease", "end", id, "--cleanup", "release"), func() { w.endReview(i) }), 'x')
+		down.verb = "停机释放"
+		v.rows = append(v.rows, down)
 	}
 	if i.State == "running" {
-		action("stop", "仅停止运行", "运行任务会中断，磁盘保留。预留算力与存储可能继续计费，以学校账单为准。")
+		action("stop", "仅停止运行", domain.BillingNoticeStop)
 		v.rows = append(v.rows, link("restart", "温和重启", "保留本次运行截止时间", cmdline("compute", "instance", "restart", id), func() {
 			w.review(change{title: "重启实例", method: "instance.restart", args: []string{"compute", "instance", "restart", id}, params: map[string]any{"target": id}, facts: []string{"同一实例停机并重新启动。正在运行的任务会中断。"}})
 		}))

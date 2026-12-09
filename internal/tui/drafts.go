@@ -53,6 +53,9 @@ func (w *workspace) restoreCreateDraft(d *draft) {
 	saved := w.readDraft(d.slot())
 	if !saved.Updated.IsZero() {
 		d.limit, d.allocateOnly = saved.Runtime, saved.AllocateOnly
+		if saved.Cleanup != "" {
+			d.policy.Cleanup = saved.Cleanup
+		}
 	}
 }
 
@@ -61,7 +64,11 @@ func (w *workspace) saveCreateDraft(d *draft) {
 	if limit, err := time.ParseDuration(d.limit); err == nil && limit > 0 {
 		runtime = limit.String()
 	}
-	w.writeDraft(d.slot(), tuiprefs.Draft{Runtime: runtime, AllocateOnly: d.allocateOnly})
+	cleanup := d.policy.Cleanup
+	if cleanup == "delete" {
+		cleanup = ""
+	}
+	w.writeDraft(d.slot(), tuiprefs.Draft{Runtime: runtime, Cleanup: cleanup, AllocateOnly: d.allocateOnly})
 }
 
 func (w *workspace) saveModelDraft(f *trialForm) {

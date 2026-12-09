@@ -50,9 +50,26 @@ func yes(v bool) string {
 func cmdline(args ...string) string {
 	return shellquote.Command("bupt", args...)
 }
-func info(key, value string) row { return row{key: key, title: key, detail: value} }
+func info(key, value string) row { return row{kind: rowInfo, key: key, title: key, detail: value} }
+func sectionHeader(key, title string) row {
+	return row{kind: rowSection, key: "section/" + key, title: title}
+}
 func link(key, title, detail, cmd string, open func()) row {
 	return row{key: key, title: title, detail: detail, command: cmd, open: open}
+}
+func primaryLink(key, title, detail, cmd string, open func()) row {
+	r := link(key, title, detail, cmd, open)
+	r.kind = rowPrimary
+	return r
+}
+func dangerLink(key, title, detail, cmd string, open func()) row {
+	r := link(key, title, detail, cmd, open)
+	r.kind = rowDanger
+	return r
+}
+func withHotkey(r row, key rune) row {
+	r.hotkey = key
+	return r
 }
 
 // navLink can open a read-only destination with either Enter or Right.
@@ -69,8 +86,33 @@ func (w *workspace) needsLogin() bool {
 	s := w.bar.snapshot.Effective(time.Now())
 	return s.VPN == "expired" || s.VPN == "unauthenticated" || s.Platform == "expired" || s.Platform == "blocked_by_gateway" || s.Platform == "unauthenticated"
 }
-func (w *workspace) home() content { return w.serviceHome() }
 func (w *workspace) openArea(a navigation.Area) {
+	if len(w.tabs) > 0 {
+		switch a.ID {
+		case "api":
+			w.switchTab(tabAPI)
+		case "compute":
+			w.switchTab(tabCompute)
+			if w.current().setComputeSub != nil {
+				w.current().setComputeSub("instances")
+			}
+		case "work":
+			w.switchTab(tabCompute)
+			if w.current().setComputeSub != nil {
+				w.current().setComputeSub("jobs")
+			}
+		case "resources":
+			w.switchTab(tabResources)
+		case "files":
+			w.switchTab(tabResources)
+			w.stores()
+		case "access":
+			w.switchTab(tabAccount)
+		default:
+			w.switchTab(tabAPI)
+		}
+		return
+	}
 	if a.ID == "api" {
 		w.apiHome()
 		return
@@ -466,9 +508,15 @@ func (w *workspace) instanceContent(p *page) content {
 		}
 		v.facts = append(v.facts, runDeadline(*run))
 	}
+	var connectRows, workRows, lifeRows, inspectRows []row
 	if !w.Cached {
 		if i.State == "running" || sshState == "ready" {
-			v.rows = append(v.rows, w.sshRows(i, w.report.Routes, "")...)
+			sshList := w.sshRows(i, w.report.Routes, "")
+			if len(sshList) > 0 {
+				sshList[0] = withHotkey(sshList[0], 's')
+			}
+			connectRows = append(connectRows, sshList...)
+			ideHotkeyUsed := false
 			for _, n := range i.Nodes {
 				if i.State != "running" || n.State == "stopped" || !readyRoute(w.report.Routes, i.ID, n.ID) {
 					continue
@@ -476,46 +524,74 @@ func (w *workspace) instanceContent(p *page) content {
 				for _, svc := range n.Services {
 					if svc.Healthy && svc.InnerPort > 0 && svc.InnerPort <= 65535 && slices.Contains([]string{"jupyter", "jupyterhub", "code-server", "vscode", "webide"}, strings.ToLower(svc.Name)) {
 						args := []string{"forward", "--node", string(n.ID), "--", string(i.ID), strconv.Itoa(svc.InnerPort)}
-						v.rows = append(v.rows, link("ide/"+string(n.ID)+"/"+string(svc.ID), "转发 "+svc.Name+" 到本机", n.Name+" · 在浏览器使用终端显示的本机端口", cmdline(args...), func() {
+						fwd := link("ide/"+string(n.ID)+"/"+string(svc.ID), "转发 "+svc.Name+" 到本机", n.Name+" · 在浏览器使用终端显示的本机端口", cmdline(args...), func() {
 							w.foreground(TerminalAction{Name: "forward", Args: []string{string(i.ID), strconv.Itoa(svc.InnerPort)}, Options: map[string]string{"node": string(n.ID)}})
-						}))
+						})
+						fwd.verb = "转发"
+						if !ideHotkeyUsed {
+							fwd = withHotkey(fwd, 'f')
+							ideHotkeyUsed = true
+						}
+						connectRows = append(connectRows, fwd)
 					}
 				}
 			}
 			if sshState == "ready" {
-				v.rows = append(v.rows, link("upload", "上传代码到此实例", "选择本机文件和实例路径", cmdline("cp", "LOCAL", string(id)+":PATH"), func() { w.uploadToInstance(i) }))
+				up := withHotkey(link("upload", "上传代码到此实例", "选择本机文件和实例路径", cmdline("cp", "LOCAL", string(id)+":PATH"), func() { w.uploadToInstance(i) }), 'u')
+				up.verb = "上传"
+				connectRows = append(connectRows, up)
 			}
 			if i.Managed {
-				v.rows = append(v.rows, navLink("job", "提交后台作业", "沿用此周期的截止时间", cmdline("compute", "job", "run", "--instance", string(id), "--", "COMMAND"), func() { w.jobForm(i) }))
+				jobRow := withHotkey(navLink("job", "提交后台作业", "沿用此周期的截止时间", cmdline("compute", "job", "run", "--instance", string(id), "--", "COMMAND"), func() { w.jobForm(i) }), 't')
+				jobRow.verb = "提作业"
+				workRows = append(workRows, jobRow)
 			}
 		}
 		switch {
 		case (i.State == "stopped" || i.State == "approved") && (i.Reserved || i.ReserveType == "no"):
-			v.rows = append(v.rows, link("start", "启动并准备 SSH", "核对期限和到期处理，准备运行程序", "bupt compute instance start "+quoteArg(w.instanceName(i)), func() { w.startForm(i) }))
+			start := primaryLink("start", "启动并准备 SSH", "核对期限和到期处理，准备运行程序", "bupt compute instance start "+quoteArg(w.instanceName(i)), func() { w.startForm(i) })
+			start.verb = "启动"
+			if len(connectRows) == 0 {
+				start = withHotkey(start, 's')
+			}
+			lifeRows = append(lifeRows, start)
 		case i.State == "stopped" && !i.Reserved:
 			const title = "重新分配算力"
-			v.rows = append(v.rows, navLink("restore", title, "分配后可启动并连接 SSH，原磁盘保留", cmdline("compute", "instance", "restore", string(i.ID)), func() {
+			restore := navLink("restore", title, "分配后可启动并连接 SSH，原磁盘保留", cmdline("compute", "instance", "restore", string(i.ID)), func() {
 				policy := w.Config.Policy
 				if preset, ok := w.Config.Presets[w.Config.DefaultPreset]; ok {
 					policy = preset.Policy
 				}
 				w.resourceForm(title, &draft{instance: &i, restore: true, name: w.instanceName(i), policy: policy, limit: policy.MaxRuntime})
-			}))
+			})
+			restore.kind = rowPrimary
+			lifeRows = append(lifeRows, restore)
 		}
 	}
 	if run != nil {
-		v.rows = append(v.rows, navLink("progress", "查看本次运行进度", label(run.State)+" · 下一步操作", cmdline("status", run.ID), func() { w.runPage(run.ID) }))
+		workRows = append(workRows, navLink("progress", "查看本次运行进度", label(run.State)+" · 下一步操作", cmdline("status", run.ID), func() { w.runPage(run.ID) }))
+	}
+	var lifeContent content
+	w.lifecycleRows(&lifeContent, i)
+	lifeRows = append(lifeRows, lifeContent.rows...)
+	if !w.Cached && i.State == "stopped" && !i.Reserved {
+		del := dangerLink("delete", "销毁实例及磁盘…", "需要输入实例名称确认", cmdline("instance", "delete", string(id)), func() { w.deleteReview(i) })
+		del.verb = "销毁"
+		lifeRows = append(lifeRows, del)
+	}
+	if outstanding {
+		lifeRows = slices.DeleteFunc(lifeRows, func(r row) bool {
+			return slices.Contains([]string{"start", "down", "stop", "release", "restore", "delete", "cancel-queue"}, r.key)
+		})
 	}
 	for _, n := range i.Nodes {
-		v.rows = append(v.rows, navLink("node/"+string(n.ID), "节点 "+n.Name, resourceSummary(n.Resources), cmd, func() { w.nodePage(i, n) }))
+		inspectRows = append(inspectRows, navLink("node/"+string(n.ID), "节点 "+n.Name, resourceSummary(n.Resources), cmd, func() { w.nodePage(i, n) }))
 	}
-	w.lifecycleRows(&v, i)
-	v.rows = append(v.rows, navLink("history", "运行与期限", "本实例的作业、清理策略和历史回执", cmdline("status", string(id)), func() { w.runsPage(id, false) }))
-	v.rows = append(v.rows, navLink("billing", "查看费用与计量", "查看此实例的计费时长与学校实扣记录", "bupt compute usage", func() { w.instanceBills(i) }))
-	if !w.Cached && i.State == "stopped" && !i.Reserved {
-		v.rows = append(v.rows, link("delete", "销毁实例及磁盘…", "需要输入实例名称确认", cmdline("instance", "delete", string(id)), func() { w.deleteReview(i) }))
-	}
-	v.rows = append(v.rows, navLink("maintenance", "维护与记录", "本实例的操作回执和维护选项", "bupt help instance", func() {
+	hist := withHotkey(navLink("history", "运行与期限", "本实例的作业、清理策略和历史回执", cmdline("status", string(id)), func() { w.runsPage(id, false) }), 'l')
+	hist.verb = "记录"
+	bill := withHotkey(navLink("billing", "查看费用与计量", "查看此实例的计费时长与学校实扣记录", "bupt compute usage", func() { w.instanceBills(i) }), 'b')
+	bill.verb = "费用"
+	inspectRows = append(inspectRows, hist, bill, navLink("maintenance", "维护与记录", "本实例的操作回执和维护选项", "bupt help instance", func() {
 		w.local("维护与记录", "bupt help instance", func() content {
 			current, ok := w.instance(id)
 			if !ok {
@@ -541,11 +617,17 @@ func (w *workspace) instanceContent(p *page) content {
 			return maintenance
 		})
 	}))
-	if outstanding {
-		v.rows = slices.DeleteFunc(v.rows, func(r row) bool {
-			return slices.Contains([]string{"start", "down", "stop", "release", "restore", "delete", "cancel-queue"}, r.key)
-		})
+	appendGroup := func(key, title string, items []row) {
+		if len(items) == 0 {
+			return
+		}
+		v.rows = append(v.rows, sectionHeader(key, title))
+		v.rows = append(v.rows, items...)
 	}
+	appendGroup("connect", "连接与文件", connectRows)
+	appendGroup("work", "作业与进度", workRows)
+	appendGroup("lifecycle", "生命周期", lifeRows)
+	appendGroup("inspect", "节点与运维", inspectRows)
 	return v
 }
 func quoteArg(s string) string { return strings.TrimPrefix(cmdline(s), "bupt ") }

@@ -18,7 +18,7 @@ func (w *workspace) files() content {
 	}}
 }
 func (w *workspace) invalidateStorage() {
-	for _, p := range w.pages {
+	for _, p := range w.allPages() {
 		if p.queryMethod == "data.list" {
 			p.stale = true
 		}

@@ -11,18 +11,9 @@ import (
 	"time"
 
 	"bupt.local/cli/internal/domain"
-	"bupt.local/cli/internal/navigation"
 	"github.com/google/uuid"
 )
 
-func (w *workspace) serviceHome() content {
-	return content{rows: []row{
-		navLink("api", "R  "+navigation.APITitle, "在线调试，或在自己的程序中调用模型", "bupt api", w.apiHome),
-		navLink("compute", "S  "+navigation.ComputeTitle, "创建、连接和管理 CPU / GPU 实例", "bupt compute", w.computeHome),
-		navLink("usage", "U  余额与用量", "查看模型用量与服务器账单", "bupt api usage", func() { w.usagePage(7) }),
-		navLink("tutorial", "?  "+navigation.HelpTitle, "使用帮助、诊断和问题反馈", "bupt feedback", w.helpHome),
-	}}
-}
 func (w *workspace) objectPage(title, cmd string, obj any) {
 	raw, _ := json.MarshalIndent(obj, "", "  ")
 	w.textPage(title, cmd, string(raw))
@@ -34,15 +25,11 @@ func ntext(n *float64) string {
 	return strconv.FormatFloat(*n, 'f', -1, 64)
 }
 func (w *workspace) apiHome() {
-	w.push(&page{title: navigation.APITitle, area: "api", command: "bupt api", shortcuts: map[rune]string{'1': "trial", '2': "model", '3': "guide", '4': "key", '5': "leaderboard"}, build: func() content {
-		return content{rows: []row{
-			navLink("trial", "1  在线调试", "编辑输入，发送并就地查看结果", "bupt help api model invoke --all", w.chooseTrialModel),
-			navLink("model", "2  模型与价格", "按用途选模型，查看输入和输出单价", "bupt api model", func() { w.portalPage("model", "模型与价格", "bupt api model", nil) }),
-			navLink("guide", "3  在我的程序中调用", "生成 Python 或 curl 代码", "bupt api guide", func() { w.integrationExamples(nil) }),
-			navLink("key", "4  API 密钥", "创建密钥、查看授权、启用或停用", "bupt api key", func() { w.portalPage("key", "API 密钥", "bupt api key", nil) }),
-			navLink("leaderboard", "5  排行榜", "查看模型热度和用户用量榜", "bupt api leaderboard", w.leaderboardPage),
-		}}
-	}})
+	if len(w.tabs) > 0 {
+		w.switchTab(tabAPI)
+		return
+	}
+	w.push(w.newAPIRootPage())
 }
 func (w *workspace) portalPage(section, title, cmd string, extra map[string]any) {
 	if section == "guide" {
@@ -90,6 +77,9 @@ func (w *workspace) cataloguePage(p *page, cmd string, params map[string]any) {
 	task, order := exampleChoice{"", "全部任务"}, exampleChoice{"name", "模型名称"}
 	p.load = queryPage(w, p.title, cmd, "portal.read", params, false, func(data domain.PortalPage) content {
 		all := data.Models
+		if len(all) > 0 {
+			w.cachedModels = slices.Clone(all)
+		}
 		models := slices.Clone(all)
 		if task.id != "" {
 			models = supportedModels(models, task.id)
@@ -137,6 +127,9 @@ func (w *workspace) portalContent(section, cmd string, page domain.PortalPage) c
 	})}
 	switch section {
 	case "model":
+		if len(page.Models) > 0 && len(w.cachedModels) == 0 {
+			w.cachedModels = slices.Clone(page.Models)
+		}
 		v.empty = "当前目录没有可见模型。可按 r 重新读取。"
 		for _, m := range page.Models {
 			capability, health := modelLabels(m)
@@ -152,6 +145,7 @@ func (w *workspace) portalContent(section, cmd string, page domain.PortalPage) c
 			v.rows = append(v.rows, r)
 		}
 	case "key":
+		w.cachedKeys = slices.Clone(page.Keys)
 		v.empty = "当前账号还没有 API Key。"
 		for _, k := range page.Keys {
 			show := cmdline("api", "key", "show", k.ID)
@@ -184,7 +178,7 @@ func (w *workspace) portalContent(section, cmd string, page domain.PortalPage) c
 		if number := domain.CampusNumber(a.SID); number != "" {
 			idLabel, id = "学工号", number
 		}
-		v.rows = append(v.rows, info(idLabel, id), info("姓名", a.Name), info("余额（点）", ntext(a.Balance)))
+		v.rows = append(v.rows, info(idLabel, id), info("姓名", a.Name), info("余额（点）", domain.FormatPoints(a.Balance)))
 		if a.College != "" {
 			v.rows = append(v.rows, info("院系", a.College))
 		}
@@ -310,7 +304,7 @@ func (w *workspace) portalKey(k domain.PortalKey) {
 			}
 		}
 		v := content{facts: []string{portalKeySummary(k)}, rows: []row{
-			info("密钥编号（Key ID）", k.ID), info("累计用量（点）", ntext(k.Used)), info("密钥保管", usage),
+			info("密钥编号（Key ID）", k.ID), info("累计用量（点）", domain.FormatPoints(k.Used)), info("密钥保管", usage),
 		}}
 		if k.CreatedAt != "" {
 			v.rows = append(v.rows, info("创建时间", portalTime(k.CreatedAt)))
@@ -426,7 +420,7 @@ func (w *workspace) keyFormReturning(initial []string, returnTo *page, done func
 		for _, id := range selected {
 			args = append(args, "--model", id)
 		}
-		v.rows = append(v.rows, navLink("preview", "下一步，核对授权", fmt.Sprintf("已选 %d 个模型", len(selected)), cmdline(args...), func() {
+		preview := primaryLink("preview", "下一步，核对授权", fmt.Sprintf("已选 %d 个模型", len(selected)), cmdline(args...), func() {
 			if strings.TrimSpace(name) == "" {
 				form.filter, form.key = "", "name"
 				w.notice = "请先填写用途名称，例如课程实验"
@@ -443,7 +437,9 @@ func (w *workspace) keyFormReturning(initial []string, returnTo *page, done func
 				}
 			}
 			w.confirmPortalChange("创建调用密钥", args, map[string]any{"action": "key.create", "name": name, "models": slices.Clone(selected)}, returnTo, done, "用途  "+name, "授权模型  "+strings.Join(selected, "、"), "完整密钥将保存在当前控制器。")
-		}))
+		})
+		preview.forward = true
+		v.rows = append(v.rows, preview)
 		if !fixedScope {
 			for _, m := range p.Models {
 				mark, verb := "□ ", "勾选"
@@ -464,6 +460,7 @@ func (w *workspace) keyFormReturning(initial []string, returnTo *page, done func
 		return v
 	})
 	form.nextKey = "preview"
+	form.dirty = func() bool { return strings.TrimSpace(name) != "" || !slices.Equal(selected, initial) }
 	w.popup(form)
 }
 func (w *workspace) confirmPortalChange(title string, args []string, params map[string]any, returnTo *page, done func(map[string]any), summary ...string) {

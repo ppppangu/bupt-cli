@@ -51,3 +51,39 @@ func TestTrialTemplatesAndCustomPayloads(t *testing.T) {
 		t.Fatal("conflicting metadata")
 	}
 }
+
+func TestMultiTurnChatRequestAndCodeExport(t *testing.T) {
+	m := PortalModel{ID: "qwen3.8-27b", Kind: "chat"}
+	in := TrialInput{
+		Messages: []ChatMessage{
+			{Role: "user", Content: "什么是 TCP？"},
+			{Role: "assistant", Content: "TCP 是面向连接的传输层协议。"},
+			{Role: "user", Content: "它如何保证可靠传输？"},
+		},
+		MaxTokens: 256,
+	}
+	req, err := m.TrialRequest(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs, ok := req.Body["messages"].([]map[string]string)
+	if !ok || len(msgs) != 3 || msgs[2]["content"] != "它如何保证可靠传输？" {
+		t.Fatalf("unexpected messages payload: %#v", req.Body["messages"])
+	}
+	for _, format := range []string{"json", "curl", "python", "bupt"} {
+		code, err := m.ExampleCode(in, format, "https://myai.bupt.edu.cn/llm-gw/v1")
+		if err != nil || !strings.Contains(code, "它如何保证可靠传输？") {
+			t.Fatalf("format %s failed: err=%v code=%q", format, err, code)
+		}
+	}
+	// Reject invalid role, assistant as final message, or mixing Texts + Messages.
+	for _, bad := range []TrialInput{
+		{Messages: []ChatMessage{{Role: "tool", Content: "x"}}},
+		{Messages: []ChatMessage{{Role: "user", Content: "hi"}, {Role: "assistant", Content: "ok"}}},
+		{Texts: []string{"hi"}, Messages: []ChatMessage{{Role: "user", Content: "hi"}}},
+	} {
+		if _, err := m.TrialRequest(bad); err == nil {
+			t.Fatalf("accepted invalid multi-turn input: %+v", bad)
+		}
+	}
+}

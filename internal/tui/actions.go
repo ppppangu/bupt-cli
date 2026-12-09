@@ -281,7 +281,7 @@ func (w *workspace) trackInstance(op change, ref string, task bool) {
 }
 func (w *workspace) endReview(i domain.Instance) {
 	id := string(i.ID)
-	w.review(change{title: "停止并归还算力", method: "down", args: []string{"compute", "lease", "end", id, "--cleanup", "release"}, params: map[string]any{"target": id, "cleanup": "release"}, facts: []string{i.Name + " · " + id, "正在运行的任务会中断。释放计算预留，保留实例磁盘。", "保留的存储仍可能计费，费用以学校存储账单为准。"}})
+	w.review(change{title: "停止并归还算力", method: "down", args: []string{"compute", "lease", "end", id, "--cleanup", "release"}, params: map[string]any{"target": id, "cleanup": "release"}, facts: []string{i.Name + " · " + id, domain.BillingNoticeRelease}})
 }
 func (w *workspace) deleteReview(i domain.Instance) {
 	id := string(i.ID)
@@ -337,7 +337,7 @@ func (w *workspace) jobForm(i domain.Instance) {
 		if len(argv) > 1 {
 			v.rows = append(v.rows, link("remove", "移除末尾参数", argv[len(argv)-1], "", func() { argv = argv[:len(argv)-1] }))
 		}
-		v.rows = append(v.rows, link("preview", "预览作业", "提交后可从作业记录查看日志", cmdline(args...), func() {
+		v.rows = append(v.rows, primaryLink("preview", "预览作业", "提交后可从作业记录查看日志", cmdline(args...), func() {
 			if strings.TrimSpace(argv[0]) == "" {
 				w.notice = "请先填写可执行文件"
 				return
@@ -346,4 +346,7 @@ func (w *workspace) jobForm(i domain.Instance) {
 		}))
 		return v
 	})
+	p := w.current()
+	p.nextKey = "preview"
+	p.dirty = func() bool { return strings.TrimSpace(argv[0]) != "" || len(argv) > 1 }
 }

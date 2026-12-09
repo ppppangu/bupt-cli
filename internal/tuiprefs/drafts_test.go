@@ -11,7 +11,7 @@ import (
 func TestDraftRecoveryVersionAndPermissions(t *testing.T) {
 	dir := t.TempDir()
 	scope := "test/create/spec/9"
-	d := Draft{Runtime: "37m", AllocateOnly: true}
+	d := Draft{Runtime: "37m", Cleanup: "none", AllocateOnly: true}
 	if err := WriteDraft(dir, scope, d); err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func TestDraftRecoveryVersionAndPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := ReadDraft(dir, scope)
-	if err != nil || got.Runtime != "37m" || !got.AllocateOnly || got.Version != 1 {
+	if err != nil || got.Runtime != "37m" || got.Cleanup != "none" || !got.AllocateOnly || got.Version != 1 {
 		t.Fatal(got, err)
 	}
 	if got, err := ReadDraft(dir, "another-profile/create/spec/9"); err != nil || !got.Updated.IsZero() {
@@ -47,7 +47,7 @@ func TestDraftRecoveryVersionAndPermissions(t *testing.T) {
 		t.Fatal(string(current), err)
 	}
 
-	for _, bad := range []string{`{"version":99,"runtime":"30m"}`, `{"runtime":`, `{"runtime":"-30m"}`} {
+	for _, bad := range []string{`{"version":99,"runtime":"30m"}`, `{"runtime":`, `{"runtime":"-30m"}`, `{"cleanup":"delete"}`, `{"cleanup":"invalid"}`} {
 		if err := os.WriteFile(file, []byte(bad), 0600); err != nil {
 			t.Fatal(err)
 		}

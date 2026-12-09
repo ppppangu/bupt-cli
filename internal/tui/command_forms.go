@@ -201,7 +201,7 @@ func (w *workspace) boundCommandInputs(f CommandForm, title string, bindings []s
 		if f.Terminal || f.Export {
 			button = "打开终端操作"
 		}
-		v.rows = append(v.rows, link("go", button, "", cmdline(argv()...), func() {
+		v.rows = append(v.rows, primaryLink("go", button, "", cmdline(argv()...), func() {
 			if f.Export && (vals["file"] == "" || vals["file"] == "-") {
 				w.notice = "请在选项中选择一个新私有文件"
 				return
@@ -220,6 +220,9 @@ func (w *workspace) boundCommandInputs(f CommandForm, title string, bindings []s
 		}))
 		return v
 	})
+	p := w.current()
+	p.nextKey = "go"
+	p.dirty = func() bool { return len(args) > fixed || len(vals) > len(locked) }
 }
 func (w *workspace) reviewForm(request formRequest, preview bool, title string, facts ...string) {
 	command := cmdline(request.command...)

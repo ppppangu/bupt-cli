@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"bupt.local/cli/internal/navigation"
 	"context"
 	"errors"
 	"strings"
@@ -137,7 +136,7 @@ func (w *workspace) checkPendingSetup() {
 // The overview of each area can report a workspace-wide issue. Local readers,
 // tutorials and nested forms keep their own context and feedback.
 func (w *workspace) statusPage(p *page) bool {
-	return p == w.pages[0] || p.area == "access" && p.title == navigation.AccountTitle || len(w.pages) > 1 && p == w.pages[1] && p.area != ""
+	return len(w.pages) > 0 && p == w.pages[0]
 }
 
 func (w *workspace) recoveryContent(p *page, v content) content {
@@ -168,7 +167,7 @@ func (w *workspace) recoveryContent(p *page, v content) content {
 		}
 	case p == w.pages[0] && w.connection.offerLogin, p.blockedByLogin, statusNeedsLogin, (statusPage || p.queryMethod == "portal.read" || p.needsSchool) && w.needsLogin():
 		r = navLink("login", "登录学校账号", "完成学校认证后继续当前任务", "bupt login", w.loginMethods)
-	case !p.agreementDocument && (p.problemCode == "AGREEMENT_REQUIRED" || (p.queryMethod == "portal.read" || statusPage && (p == w.pages[0] || p.area == "api" || p.area == "access")) && w.bar.snapshot.Effective(time.Now()).ConsentRequired):
+	case !p.agreementDocument && (p.problemCode == "AGREEMENT_REQUIRED" || (p.queryMethod == "portal.read" || statusPage && (p.area == "" || p.area == "api" || p.area == "access" || p.area == "usage")) && w.bar.snapshot.Effective(time.Now()).ConsentRequired):
 		r = navLink("agreement-required", "阅读学校服务协议", "阅读正文后可确认本版本", "bupt agreement", func() { w.reviewRequiredAgreement(p) })
 	case p.problem != "" && p.queryMethod != "" && p.load != nil:
 		r = link("retry", "重新读取", "重试此页的查询", p.command, func() { w.fetchPage(p, true) })

@@ -12,14 +12,27 @@ import (
 )
 
 const TrialItemLimit = 16
-const TrialTextLimit = 16384 // UTF-8 bytes per input field
+const TrialTextLimit = 16384          // UTF-8 bytes per input field
+const TrialMessageLimit = 64          // maximum messages in a multi-turn chat
+const TrialConversationLimit = 131072 // 128 KiB total UTF-8 bytes across turns
+
+type ChatMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type TrialDelta struct {
+	Text   string `json:"text,omitempty"`
+	Finish string `json:"finish_reason,omitempty"`
+}
 
 type TrialInput struct {
-	Texts     []string `json:"texts,omitempty"`
-	Query     string   `json:"query,omitempty"`
-	Documents []string `json:"documents,omitempty"`
-	MaxTokens int      `json:"max_tokens,omitempty"`
-	TopN      int      `json:"top_n,omitempty"`
+	Texts     []string      `json:"texts,omitempty"`
+	Messages  []ChatMessage `json:"messages,omitempty"`
+	Query     string        `json:"query,omitempty"`
+	Documents []string      `json:"documents,omitempty"`
+	MaxTokens int           `json:"max_tokens,omitempty"`
+	TopN      int           `json:"top_n,omitempty"`
 }
 type ModelInvocation struct {
 	Model          string     `json:"model"`
@@ -102,7 +115,16 @@ func (in TrialInput) ModelArgs(model, key string, send bool, options ...string) 
 }
 
 func (in TrialInput) appendFlags(args []string) []string {
-	for _, s := range in.Texts {
+	texts := in.Texts
+	if len(texts) == 0 && len(in.Messages) > 0 {
+		for i := len(in.Messages) - 1; i >= 0; i-- {
+			if in.Messages[i].Role == "user" && strings.TrimSpace(in.Messages[i].Content) != "" {
+				texts = []string{in.Messages[i].Content}
+				break
+			}
+		}
+	}
+	for _, s := range texts {
 		args = append(args, "--text", s)
 	}
 	if in.Query != "" {
@@ -159,8 +181,37 @@ func (m PortalModel) TrialRequest(in TrialInput) (TrialRequest, error) {
 	}
 	switch t.Kind {
 	case "chat":
-		if len(in.Texts) != 1 || !check(in.Texts) || in.Query != "" || len(in.Documents) > 0 || in.TopN != 0 {
-			return r, E("INVALID_TRIAL_INPUT", "请输入一段对话内容。")
+		if in.Query != "" || len(in.Documents) > 0 || in.TopN != 0 {
+			return r, E("INVALID_TRIAL_INPUT", "请输入有效的对话内容。")
+		}
+		var msgs []map[string]string
+		if len(in.Messages) > 0 {
+			if len(in.Texts) > 0 || len(in.Messages) > TrialMessageLimit {
+				return r, E("INVALID_TRIAL_INPUT", "对话轮次超出限制或同时混用了单轮输入。")
+			}
+			totalBytes := 0
+			msgs = make([]map[string]string, 0, len(in.Messages))
+			for _, m := range in.Messages {
+				if m.Role != "system" && m.Role != "user" && m.Role != "assistant" {
+					return r, E("INVALID_TRIAL_INPUT", "对话消息角色仅支持 system、user 或 assistant。")
+				}
+				if strings.TrimSpace(m.Content) == "" || len(m.Content) > TrialTextLimit {
+					return r, E("INVALID_TRIAL_INPUT", "每条对话消息须非空且不超过 16 KiB。")
+				}
+				totalBytes += len(m.Content)
+				if totalBytes > TrialConversationLimit {
+					return r, E("INVALID_TRIAL_INPUT", "多轮对话上下文超出 128 KiB 上限，请开启新对话。")
+				}
+				msgs = append(msgs, map[string]string{"role": m.Role, "content": m.Content})
+			}
+			if in.Messages[len(in.Messages)-1].Role != "user" {
+				return r, E("INVALID_TRIAL_INPUT", "最后一条对话消息须为用户提问。")
+			}
+		} else {
+			if len(in.Texts) != 1 || !check(in.Texts) {
+				return r, E("INVALID_TRIAL_INPUT", "请输入一段对话内容。")
+			}
+			msgs = []map[string]string{{"role": "user", "content": in.Texts[0]}}
 		}
 		n := in.MaxTokens
 		if n == 0 {
@@ -170,17 +221,17 @@ func (m PortalModel) TrialRequest(in TrialInput) (TrialRequest, error) {
 			return r, E("INVALID_TRIAL_INPUT", "试用的输出上限为 1 至 4096 Token。")
 		}
 		r.Path = "/chat/completions"
-		r.Body["messages"] = []map[string]string{{"role": "user", "content": in.Texts[0]}}
+		r.Body["messages"] = msgs
 		r.Body["max_tokens"] = n
 	case "embedding":
-		if !check(in.Texts) || in.Query != "" || len(in.Documents) > 0 || in.MaxTokens != 0 || in.TopN != 0 {
+		if !check(in.Texts) || len(in.Messages) > 0 || in.Query != "" || len(in.Documents) > 0 || in.MaxTokens != 0 || in.TopN != 0 {
 			return r, E("INVALID_TRIAL_INPUT", "请输入 1 至 16 段非空向量文本。")
 		}
 		r.Path = "/embeddings"
 		r.Body["input"] = slices.Clone(in.Texts)
 		r.Body["encoding_format"] = "float"
 	case "rerank":
-		if !check([]string{in.Query}) || !check(in.Documents) || len(in.Texts) > 0 || in.MaxTokens != 0 {
+		if !check([]string{in.Query}) || !check(in.Documents) || len(in.Texts) > 0 || len(in.Messages) > 0 || in.MaxTokens != 0 {
 			return r, E("INVALID_TRIAL_INPUT", "请填写问题和 1 至 16 段非空候选文本。")
 		}
 		n := in.TopN
@@ -355,7 +406,7 @@ func (r TrialResult) Metrics() string {
 		}
 	}
 	if r.CostPoints != nil {
-		stats = append(stats, fmt.Sprintf("费用 %g 积分", *r.CostPoints))
+		stats = append(stats, "费用 "+FormatPoints(r.CostPoints)+" 积分")
 	}
 	if r.RequestID != "" {
 		stats = append(stats, "网关请求编号 "+r.RequestID)

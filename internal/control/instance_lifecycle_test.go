@@ -374,7 +374,7 @@ assert catalog["pools"][0]["templates"][0]["id"] == "9", catalog
 code, out = terminal(["compute","instance","create","lab","--spec","9"], [("运行上限", b"20m\n"), ("确认提交", b"n\n")])
 assert code == 130 and "操作 ID" not in out, out
 code, out = terminal(["compute","instance","create","lab","--spec","9"], [("运行上限", b"20m\n"), ("确认提交", b"y\n")])
-assert code == 0 and "操作 ID" in out and "1.25" in out and "预留" in out, out
+assert code == 0 and "操作 ID" in out and "1.25" in out and "开始计费" in out and "归还算力" in out, out
 ready = cli("compute", "instance", "wait", "lab", "--output", "json")
 assert ready.stderr == "" and json.loads(ready.stdout)["ssh_state"] == "ready", ready
 code, out = terminal(["ssh","lab"], [])

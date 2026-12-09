@@ -1,12 +1,9 @@
 package tui
 
 import (
-	"fmt"
-	"slices"
 	"strings"
 
 	"bupt.local/cli/internal/domain"
-	"bupt.local/cli/internal/navigation"
 )
 
 type navGroup struct {
@@ -99,46 +96,64 @@ func (w *workspace) disclose(right bool) bool {
 }
 
 func (w *workspace) computeHome() {
-	p := &page{title: navigation.ComputeTitle, area: "compute", command: "bupt compute", shortcuts: map[rune]string{'1': "instances", '2': "new", '3': "catalog", 'n': "new"}}
-	p.key = "instances"
-	p.build = func() content {
-		if !p.interacted && p.key == "instances" && w.firstInstance() {
-			p.key = "new"
-		}
-		return w.computeMenu()
+	if len(w.tabs) > 0 {
+		w.switchTab(tabCompute)
+		return
 	}
+	p := w.newComputeRootPage()
 	w.push(p)
 	if !w.Cached && w.statusGeneration != 0 && (!w.hasReport || w.report.Source != "live") {
 		w.refreshStatus(false)
 	}
 }
 
-func (w *workspace) firstInstance() bool {
-	return !w.Cached && w.report.Source == "live" && len(w.report.Instances) == 0 && !slices.ContainsFunc(w.report.Runs, awaitingInstance)
-}
-
 func awaitingInstance(r domain.Run) bool {
 	return r.ID != "" && r.InstanceID == "" && r.State != "" && active(r) && (r.Kind == "allocation" || r.Kind == "session")
 }
 
-func (w *workspace) computeMenu() content {
-	instanceHint := "状态、节点和连接"
-	if w.report.SnapshotAvailable || w.report.Source == "live" {
-		instanceHint = fmt.Sprintf("%d 个 · %s", len(w.report.Instances), instanceHint)
+// moreComputeGroups collects low-frequency school platform tools so high-frequency
+// workflows (instances, jobs, catalog, quota, presets, storage) stay flat at top level.
+func (w *workspace) moreComputeGroups() []navGroup {
+	section := func(key, title, detail, cmd string, fn func() content) row {
+		return navLink(key, title, detail, cmd, func() { w.local(title, cmd, fn) })
 	}
-	if slices.ContainsFunc(w.report.Runs, awaitingInstance) {
-		instanceHint = "有申请待分配 · " + instanceHint
+	list := func(key, title, detail, cmd string) row {
+		return navLink(key, title, detail, "bupt compute "+cmd, func() { w.computeList(key, title, cmd, 1) })
 	}
-	primary := []row{navLink("instances", "1  我的实例", instanceHint, "bupt compute instance", func() {
-		w.push(&page{title: "我的实例", area: "compute", command: "bupt compute instance", build: w.instances, shortcuts: map[rune]string{'n': "new"}})
-	})}
-	if w.Cached {
-		primary = append(primary, row{key: "new", title: "2  创建实例", detail: "在线模式可创建实例"})
-	} else {
-		primary = append(primary, navLink("new", "2  创建实例", "选用模板镜像，核对规格、价格与期限", "bupt compute catalog", w.chooseTemplate))
+	optional := func(items *[]row, feature string, item row) {
+		enabled, known := w.report.ComputeFeatures[feature]
+		if known && !enabled {
+			return
+		}
+		if !known {
+			item.detail += " · 开放状态待核验"
+		}
+		*items = append(*items, item)
 	}
-	primary = append(primary, navLink("catalog", "3  资源与价格", "查看可用规格、配额与学校估价", "bupt compute catalog", w.catalog))
-	return content{rows: primary}
+	var items []row
+	optional(&items, "hpc", section("scheduler", "学校调度（HPC）", "查询学校集群的队列、模板和调度作业", "bupt compute job", func() content {
+		return content{rows: []row{
+			list("job", "调度作业", "状态与日志", "job"), list("job.request", "提交记录", "查看任务请求", "job request"), list("job.template", "作业模板", "查看模板和参数", "job template"), list("cluster", "计算集群", "集群与分区", "cluster"),
+		}}
+	}))
+	optional(&items, "remoteApp", section("remote", "远程算力", "按订单报价租用或续期", "bupt remote", func() content {
+		return content{rows: []row{
+			list("remote.catalog", "可租资源", "规格和报价", "remote catalog"), list("remote.instance", "远程实例", "查看详情和续期", "remote instance"), list("remote.order", "我的订单", "查看订单和支付状态", "remote order"),
+		}}
+	}))
+	items = append(items, list("request", "平台申请", "查看我的申请批到哪一步", "request"))
+	optional(&items, "projects", list("project", "我的项目", "查看我的角色、成员和项目资源", "project"))
+	items = append(items, list("notice", "站内通知", "查看通知正文", "notice"))
+	optional(&items, "aiModel", section("llm", "算力站模型账目", "算力站内模型单独计量", "bupt compute llm", func() content {
+		return content{rows: []row{
+			list("llm.account", "账户余额", "", "llm"), list("llm.model", "站内模型", "", "llm model"), list("llm.key", "站内调用密钥", "", "llm key"), list("llm.spend", "消费明细", "", "llm spend"),
+		}}
+	}))
+	if !w.Cached {
+		items = append(items, list("admin", "管理员入口", "核验学校授予的管理权限", "admin"))
+	}
+	items = append(items, w.contextAction("服务开放情况", "查看学校发布的功能开关", []string{"compute", "features"}))
+	return []navGroup{{key: "more", title: "更多算力工具", summary: "HPC 调度、远程算力、项目、通知与管理员", items: items}}
 }
 
 func (w *workspace) computeToolsLink() row {

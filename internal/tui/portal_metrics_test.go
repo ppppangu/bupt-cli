@@ -189,13 +189,10 @@ func TestCachedAPIOverviewAndMissingUsagePeriodAllowLocalNavigation(t *testing.T
 	}}
 	w := fixtureWorkspace(t, f)
 	w.Cached = true
-	click(t, w, "api")
-	waitFor(t, w, func() bool { return !w.current().loading })
 	if w.current().problem != "" || len(f.observed()) != 0 {
 		t.Fatal("reading the navigation menu should not need a cached account or model directory")
 	}
-	w.back()
-	click(t, w, "usage")
+	w.switchTab(tabUsage)
 	waitFor(t, w, func() bool { return !w.current().loading })
 	click(t, w, "period")
 	click(t, w, "30")

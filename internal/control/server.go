@@ -151,6 +151,9 @@ func (c *Controller) serveConnection(ctx context.Context, n net.Conn) {
 	if c.HandleJobStream(ctx, req, p, reader, n) {
 		return
 	}
+	if c.HandleModelStream(ctx, req, p, reader, n) {
+		return
+	}
 	requestCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
 	v, e := c.Handle(requestCtx, req, p)

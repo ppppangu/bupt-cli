@@ -97,7 +97,7 @@ func (w *workspace) completeFields(p *page, v content) content {
 		if clipped {
 			break
 		}
-		if r.open != nil {
+		if r.open != nil || r.kind == rowSection {
 			continue
 		}
 		if v.fullWidth {
@@ -133,12 +133,9 @@ func (w *workspace) completeFields(p *page, v content) content {
 
 func (w *workspace) drawHeader(p *page, margin, width int, c palette) {
 	trail := []string{}
-	for i, frame := range w.pages {
+	for _, frame := range w.pages {
 		if !frame.overlay {
 			label := frame.title
-			if i == 0 && frame != p {
-				label = "校园算力"
-			}
 			if len(trail) == 0 || trail[len(trail)-1] != label {
 				trail = append(trail, label)
 			}
@@ -147,38 +144,47 @@ func (w *workspace) drawHeader(p *page, margin, width int, c palette) {
 			break
 		}
 	}
-	title := p.title
-	if len(trail) > 1 {
-		title = "‹ " + title
-	}
-	profile := w.Config.Selected
-	if cfg, err := w.Config.SelectedProfile(); err == nil {
-		if cfg.Controller == "" || cfg.Controller == "local" {
-			profile += " · 本机控制器"
-		} else {
-			profile += " · 远程控制器"
-		}
-	}
-	budget := width
-	if width >= 64 && uniseg.StringWidth(title+"   "+profile) <= width {
-		n := uniseg.StringWidth(profile)
-		put(w.screen, margin+width-n, 0, n, profile, c.muted)
-		budget -= n + 3
-	}
-	for i := 0; i < len(trail)-1; i++ {
-		crumb := "‹ " + strings.Join(trail[i:], " › ")
-		if uniseg.StringWidth(crumb) <= budget {
-			title = crumb
-			break
-		}
-	}
-	if uniseg.StringWidth(title) > budget {
-		first, rest := cutCells(title, budget)
-		put(w.screen, margin, 0, budget, first, c.title)
-		put(w.screen, margin, 1, width, rest, c.title)
-	} else {
-		put(w.screen, margin, 0, budget, title, c.title)
+	tabBarShown := w.drawTabBar(margin, width, c)
+	if tabBarShown {
 		bar(w.screen, 1, width+2*margin, c.muted, '─')
+		if len(trail) > 1 {
+			crumb := "‹ " + p.title
+			for i := 0; i < len(trail)-1; i++ {
+				cand := "‹ " + strings.Join(trail[i:], " › ")
+				if uniseg.StringWidth(cand) <= width {
+					crumb = cand
+					break
+				}
+			}
+			put(w.screen, margin, 1, width, crumb+" ", c.title)
+		}
+	} else {
+		title := p.title
+		if len(trail) > 1 {
+			title = "‹ " + title
+		}
+		profile := w.profileLabel()
+		budget := width
+		if width >= 64 && uniseg.StringWidth(title+"   "+profile) <= width {
+			n := uniseg.StringWidth(profile)
+			put(w.screen, margin+width-n, 0, n, profile, c.muted)
+			budget -= n + 3
+		}
+		for i := 0; i < len(trail)-1; i++ {
+			crumb := "‹ " + strings.Join(trail[i:], " › ")
+			if uniseg.StringWidth(crumb) <= budget {
+				title = crumb
+				break
+			}
+		}
+		if uniseg.StringWidth(title) > budget {
+			first, rest := cutCells(title, budget)
+			put(w.screen, margin, 0, budget, first, c.title)
+			put(w.screen, margin, 1, width, rest, c.title)
+		} else {
+			put(w.screen, margin, 0, budget, title, c.title)
+			bar(w.screen, 1, width+2*margin, c.muted, '─')
+		}
 	}
 	status := w.bar.snapshot.Effective(time.Now())
 	put(w.screen, margin, 2, width, accountLine(status, w.bar.prefs, width), c.muted)
@@ -212,6 +218,19 @@ func (w *workspace) draw() {
 	}
 	width := cols - 2*margin
 	w.drawHeader(p, margin, width, c)
+	if p.custom != nil {
+		p.custom.Draw(w, cols, height, c)
+		if front != p {
+			s.HideCursor()
+			w.drawOverlay(front, cols, height, c)
+			return
+		}
+		if w.input != nil {
+			w.drawPrompt(margin, width, height, c)
+		}
+		s.Show()
+		return
+	}
 	v := w.view(p)
 	w.redrawAt = v.redrawAt
 	y := 4
@@ -287,7 +306,18 @@ func (w *workspace) draw() {
 	selectionHint := ""
 	for i := p.scroll; i < len(v.rows) && i < p.scroll+w.listHeight; i++ {
 		r := &v.rows[i]
+		if r.kind == rowSection {
+			put(s, margin, y, listWidth, "── "+r.title, c.accent)
+			y++
+			continue
+		}
 		style, detailStyle, mark := c.base, c.muted, "  "
+		switch r.kind {
+		case rowPrimary:
+			style = c.accent
+		case rowDanger:
+			style = c.warning
+		}
 		selected := r == active
 		if selected {
 			style, detailStyle, mark = c.selected, c.selected, "› "
@@ -295,9 +325,16 @@ func (w *workspace) draw() {
 				s.SetContent(x, y, ' ', nil, c.selected)
 			}
 		}
-		name := mark + r.title
+		title := r.title
+		if r.hotkey != 0 && r.open != nil {
+			title = "[" + string(r.hotkey) + "] " + title
+		}
+		if r.kind == rowPrimary && p.nextKey == r.key && !strings.Contains(title, "F2") {
+			title += " [F2]"
+		}
+		name := mark + title
 		if (v.document || r.prose) && r.open == nil {
-			name = r.title
+			name = title
 		}
 		if v.fullWidth || r.prose {
 			put(s, margin, y, listWidth, name, style)
@@ -314,7 +351,7 @@ func (w *workspace) draw() {
 				put(s, margin+label+1, y, room, r.detail, detailStyle)
 			}
 			if selected && uniseg.StringWidth(name) > label {
-				selectionHint = strings.TrimSpace(r.title)
+				selectionHint = strings.TrimSpace(title)
 				if uniseg.StringWidth(selectionHint) > width {
 					_, remaining := cutCells(name, max(1, label-1))
 					selectionHint = "…" + remaining
@@ -450,15 +487,24 @@ func (w *workspace) keyHints(p *page, v content, r *row, width int) string {
 		primary = strings.TrimPrefix(primary, "↑↓ 选择  ")
 	}
 	hints := fit(primary, width-uniseg.StringWidth(suffix)) + suffix
-	options := []string{"/ 本页筛选", "r 刷新", "q 退出"}
+	options := []string{"Ctrl+K 跳转", "/ 本页筛选", "r 刷新", "q 退出"}
+	if p.stepSubView != nil {
+		options = append([]string{"[/] 切视图"}, options...)
+	}
 	if p.filter != "" {
 		options = append([]string{"退格 清除筛选"}, options...)
 	}
 	if p.bench != "" {
 		options = append([]string{"Tab 换项"}, options...)
 	}
+	if p.nextKey != "" {
+		options = append([]string{"F2 下一步"}, options...)
+	}
 	if p.shortcuts['n'] != "" {
 		options = append([]string{"n 新建"}, options...)
+	}
+	if hotkeys := rowHotkeySummary(v.rows); hotkeys != "" {
+		options = append([]string{hotkeys}, options...)
 	}
 	if r != nil && r.key == r.group && r.verb == "收起" {
 		options = append([]string{"→ 进入", "← 收起"}, options...)
@@ -587,15 +633,17 @@ func (w *workspace) drawOverlay(p *page, cols, height int, c palette) {
 		put(s, x, w.listTop, room, msg, c.muted)
 	}
 	hint := "↑↓ 选择  Enter 应用  Esc 取消  / 筛选"
-	if p.nextKey == "preview" {
+	if p.palette {
+		hint = "输入搜索  ↑↓ 选择  Enter 直达  Esc 关闭"
+	} else if p.nextKey == "preview" {
 		hint = "Space 勾选  F2 核对  Esc 取消"
-	}
-	if w.filtering {
-		hint = "Enter 应用选中项  Esc 取消"
+	} else if w.filtering {
+		hint = "↑↓ 选择  Enter 应用  Esc 取消"
 		if p.nextKey != "" {
 			hint = "Enter 完成筛选  Esc 取消"
 		}
-	} else if w.notice != "" {
+	}
+	if w.notice != "" {
 		hint = w.notice
 	}
 	put(s, x, top+h-2, room, hint, c.accent)

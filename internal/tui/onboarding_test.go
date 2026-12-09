@@ -94,7 +94,7 @@ func TestOnboardingOffersScopedRecoveryAndPreservesUserFocus(t *testing.T) {
 	focus := func() string { v := w.view(home); return home.selected(v).key }
 	s := positiveFrame(w.Config.Selected)
 	w.acceptAccount(s)
-	if focus() != "api" {
+	if focus() != "trial" {
 		t.Fatal("signed-in home should start with the services")
 	}
 	s.Revision++
@@ -336,7 +336,7 @@ func TestStatusDenialArrivingAfterLoginOrReconnect(t *testing.T) {
 				}
 				return domain.StatusReport{Gateway: "authenticated", Platform: "authenticated", Source: "live"}, nil
 			}})
-			page := &page{area: "compute", build: w.computeMenu}
+			page := w.newComputeRootPage()
 			w.push(page)
 			s := positiveFrame(w.Config.Selected)
 			w.acceptAccount(s)

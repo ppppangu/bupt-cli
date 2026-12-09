@@ -254,7 +254,7 @@ func accountLine(s domain.AccountStatus, prefs tuiprefs.Settings, width int) str
 		s.Name, s.CampusID, s.Balance, s.Running = "", "", nil, nil
 	}
 	if prefs.ShowBalance {
-		add("余额 " + ntext(s.Balance) + " 点")
+		add("余额 " + domain.FormatPoints(s.Balance) + " 点")
 	}
 	if prefs.ShowRunning {
 		running := "—"

@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,8 +27,9 @@ type usageScreen struct {
 }
 
 func (w *workspace) usagePage(days int) { w.usageWorkspace(days, false, "") }
-func (w *workspace) usageWorkspace(days int, ledger bool, instance domain.ID) {
-	p := &page{title: "余额与用量", shortcuts: map[rune]string{}}
+
+func (w *workspace) buildUsagePage(days int, ledger bool, instance domain.ID) *page {
+	p := &page{title: "余额与用量", area: "usage"}
 	u := &usageScreen{w: w, page: p, days: days, ledger: ledger, instance: instance, view: "overview", section: "billing"}
 	if ledger {
 		u.view = "compute"
@@ -35,12 +37,21 @@ func (w *workspace) usageWorkspace(days int, ledger bool, instance domain.ID) {
 			u.view = "detail"
 		}
 	}
-	for i, v := range usageViews {
-		p.shortcuts[rune('1'+i)] = "view/" + v.id
+	p.stepSubView = func(delta int) {
+		idx := slices.IndexFunc(usageViews, func(c exampleChoice) bool { return c.id == u.view })
+		if idx < 0 {
+			idx = 0
+		}
+		next := (idx + delta + len(usageViews)) % len(usageViews)
+		u.selectView(usageViews[next].id)
 	}
 	p.key = "view/" + u.view
 	u.configure()
-	w.push(p)
+	return p
+}
+
+func (w *workspace) usageWorkspace(days int, ledger bool, instance domain.ID) {
+	w.push(w.buildUsagePage(days, ledger, instance))
 }
 
 func (u *usageScreen) selectView(id string) {
@@ -62,13 +73,14 @@ func (u *usageScreen) selectView(id string) {
 }
 
 func (u *usageScreen) controls() content {
-	v := content{fullWidth: true}
-	for i, tab := range usageViews {
-		title := fmt.Sprintf("%d  %s", i+1, tab.label)
+	v := content{fullWidth: true, facts: []string{subViewBanner(usageViews, u.view)}}
+	for _, tab := range usageViews {
+		title := tab.label
 		if tab.id == u.view {
 			title += "  · 当前"
 		}
-		v.rows = append(v.rows, link("view/"+tab.id, title, "", "", func() { u.selectView(tab.id) }))
+		id := tab.id
+		v.rows = append(v.rows, link("view/"+id, title, "", "", func() { u.selectView(id) }))
 	}
 	v.rows = append(v.rows, link("period", fmt.Sprintf("统计周期  近 %d 天", u.days), "", "", u.pickPeriod))
 	if u.view == "trend" || u.view == "detail" {
@@ -168,15 +180,15 @@ func (u *usageScreen) portalContent(reply domain.PortalContent[domain.PortalUsag
 	if u.view == "overview" || u.view == "api" {
 		balance := "—"
 		if reply.Account != nil {
-			balance = ntext(reply.Account.Balance)
+			balance = domain.FormatPoints(reply.Account.Balance)
 		}
 		v.rows = append(v.rows, w.staticMetric("balance", "模型账户余额", balance+" 点")...)
 		if reply.Account != nil && reply.Account.FreeQuota != nil {
-			v.rows = append(v.rows, w.staticMetric("quota", "模型免费额度", ntext(reply.Account.FreeQuota)+" 点")...)
+			v.rows = append(v.rows, w.staticMetric("quota", "模型免费额度", domain.FormatPoints(reply.Account.FreeQuota)+" 点")...)
 		}
 		fee := "门户未提供"
 		if data.CostPoints != nil && (data.Available == nil || *data.Available) {
-			fee = ntext(data.CostPoints) + " 点"
+			fee = domain.FormatPoints(data.CostPoints) + " 点"
 		}
 		label := "本期模型实扣积分"
 		if !aligned {

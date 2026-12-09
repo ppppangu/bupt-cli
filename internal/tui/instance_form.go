@@ -17,11 +17,42 @@ type draft struct {
 	spec                    domain.Spec
 	preset                  *domain.Preset
 	name, limit             string
+	defaultLimit            string
+	defaultCleanup          string
 	allocateOnly, forceStop bool
 	policy                  domain.RunPolicy
 	resources               map[string]string
 	group, groupName        string
 	node                    domain.Node
+}
+
+var cleanupModes = []string{"release", "stop", "none"}
+
+func nextCleanupMode(current string) string {
+	idx := slices.Index(cleanupModes, current)
+	if idx < 0 {
+		return cleanupModes[0]
+	}
+	return cleanupModes[(idx+1)%len(cleanupModes)]
+}
+
+func (d *draft) initDefaults() {
+	if d.policy.Cleanup == "" {
+		d.policy.Cleanup = "release"
+	}
+	if d.defaultCleanup == "" {
+		d.defaultCleanup = d.policy.Cleanup
+	}
+	if d.defaultLimit == "" {
+		d.defaultLimit = d.policy.MaxRuntime
+	}
+}
+
+func (d *draft) isDirty() bool {
+	if d.instance == nil && strings.TrimSpace(d.name) != "" {
+		return true
+	}
+	return len(d.resources) > 0 || d.group != "" || d.forceStop || d.allocateOnly || d.policy.Cleanup != d.defaultCleanup || d.limit != d.defaultLimit
 }
 
 func (w *workspace) startForm(i domain.Instance) {
@@ -90,6 +121,7 @@ func (w *workspace) createForm(s domain.Spec, preset *domain.Preset) {
 		policy = preset.Policy
 	}
 	d := &draft{spec: s, preset: preset, policy: policy, limit: policy.MaxRuntime, resources: map[string]string{}}
+	d.initDefaults()
 	w.restoreCreateDraft(d)
 	w.resourceForm("创建实例", d)
 }
@@ -99,6 +131,7 @@ func (w *workspace) createForm(s domain.Spec, preset *domain.Preset) {
 func (w *workspace) createFromTemplate(t domain.TemplateSummary, pool string) {
 	policy := w.Config.Policy
 	d := &draft{spec: domain.Spec{ID: t.ID}, policy: policy, limit: policy.MaxRuntime, pool: pool, catalog: t.Resources, resources: map[string]string{}}
+	d.initDefaults()
 	w.restoreCreateDraft(d)
 	p := queryPage(w, "创建实例", cmdline("compute", "catalog", "show", string(t.ID)), "spec.show", map[string]any{"target": t.ID}, true, func(spec domain.Spec) content {
 		if spec.ID == "" || spec.ID != t.ID {
@@ -108,17 +141,29 @@ func (w *workspace) createFromTemplate(t domain.TemplateSummary, pool string) {
 		return w.resourceFields("创建实例", d)
 	})
 	p.createStep = true
+	p.nextKey = "preview"
+	p.expanded = map[string]bool{}
+	p.dirty = d.isDirty
 	w.push(p)
 	w.attachDraftQuote(p, d)
 }
 
 func (w *workspace) resourceForm(title string, d *draft) {
-	w.local(title, "", func() content { return w.resourceFields(title, d) })
-	w.current().createStep = true
-	w.attachDraftQuote(w.current(), d)
+	d.initDefaults()
+	p := &page{
+		title:      title,
+		createStep: true,
+		nextKey:    "preview",
+		expanded:   map[string]bool{},
+		dirty:      d.isDirty,
+		build:      func() content { return w.resourceFields(title, d) },
+	}
+	w.push(p)
+	w.attachDraftQuote(p, d)
 }
 
 func (w *workspace) resourceFields(title string, d *draft) content {
+	d.initDefaults()
 	op := d.change(title)
 	if slot := d.slot(); slot != "" {
 		op.afterSubmit = func() { w.clearDraft(slot) }
@@ -136,15 +181,25 @@ func (w *workspace) resourceFields(title string, d *draft) content {
 	if d.quote != nil {
 		v.facts = append([]string{d.quote.label()}, v.facts...)
 	}
+	v.rows = append(v.rows, sectionHeader("basic", "基本配置"))
 	if !d.restore {
 		v.rows = append(v.rows, w.field("name", "实例名称", &d.name, "必填，给这次实验起名"))
 	}
 	v.rows = append(v.rows, w.field("limit", limitLabel, &d.limit, until, func() { w.saveCreateDraft(d) }))
+	cleanupRow := link("cleanup", "到期清理策略", domain.CleanupSummary(d.policy.Cleanup), "", func() {
+		d.policy.Cleanup = nextCleanupMode(d.policy.Cleanup)
+		w.saveCreateDraft(d)
+	})
+	cleanupRow.verb = "切换策略"
+	v.rows = append(v.rows, cleanupRow)
 	needsProject := d.needsProject()
 	if needsProject {
 		v.rows = append(v.rows, w.projectField(d))
 	}
-	preview := link("preview", previewTitle, previewDetail, cmdline(op.args...), func() {
+	if d.instance == nil && d.preset == nil {
+		v.rows = append(v.rows, navLink("options", "调整资源和项目", "GPU、CPU、内存、磁盘和项目归属", "", func() { w.draftOptions(d) }))
+	}
+	preview := primaryLink("preview", previewTitle, previewDetail, cmdline(op.args...), func() {
 		target := ""
 		if !d.restore && d.name == "" {
 			target = "name"
@@ -169,42 +224,46 @@ func (w *workspace) resourceFields(title string, d *draft) content {
 		w.review(op)
 	})
 	preview.verb = "核对"
+	v.rows = append(v.rows, sectionHeader("submit", "下一步"), preview)
+
+	var advanced []row
 	if d.instance == nil {
 		mode := "创建并启动"
 		if d.allocateOnly {
 			mode = "仅申请或分配"
 		}
-		v.rows = append(v.rows, link("allocate", "创建方式", mode, "", func() { d.allocateOnly = !d.allocateOnly; w.saveCreateDraft(d) }))
-		price := link("estimate", "刷新学校估价", "按当前配置查询每日积分", "bupt compute catalog estimate", func() { w.loadDraftQuote(d) })
-		price.verb = "查询估价"
-		v.rows = append(v.rows, price)
-	}
-	v.rows = append(v.rows, preview)
-	if d.slot() != "" && !w.Cached {
-		v.rows = append(v.rows, link("clear-draft", "清除本机草稿", "恢复默认时限和创建方式", "", func() {
-			if w.clearDraft(d.slot()) {
-				d.limit, d.allocateOnly = d.policy.MaxRuntime, false
-				w.notice = "已清除本机草稿"
-			}
-		}))
+		advanced = append(advanced, link("allocate", "创建方式", mode, "", func() { d.allocateOnly = !d.allocateOnly; w.saveCreateDraft(d) }))
 	}
 	force := "关闭"
 	if d.forceStop {
 		force = "已授权"
 	}
-	v.rows = append(v.rows, link("force-stop", "宽限期后强制停机", force, "", func() { d.forceStop = !d.forceStop }))
+	advanced = append(advanced, link("force-stop", "宽限期后强制停机", force, "", func() { d.forceStop = !d.forceStop }))
 	if d.instance == nil {
+		price := link("estimate", "刷新学校估价", "按当前配置查询每日积分", "bupt compute catalog estimate", func() { w.loadDraftQuote(d) })
+		price.verb = "查询估价"
+		advanced = append(advanced, price)
 		if d.preset == nil {
-			v.rows = append(v.rows, navLink("options", "调整资源和项目", "GPU、CPU、内存、磁盘和项目归属", "", func() { w.draftOptions(d) }),
-				navLink("spec", "查看模板说明", "学校公布的规格和可选值", cmdline("spec", "show", string(d.spec.ID)), func() {
-					lines := []string{strings.TrimSpace(d.spec.Name + " " + d.spec.Version), d.spec.Description}
-					for _, r := range constraintRows(d.spec.Options["resourceConstraints"]) {
-						lines = append(lines, r.title+"  "+r.detail)
-					}
-					lines = append(lines, "模板 ID  "+string(d.spec.ID))
-					w.textPage("模板说明", cmdline("spec", "show", string(d.spec.ID)), strings.Join(lines, "\n"))
-				}))
+			advanced = append(advanced, navLink("spec", "查看模板说明", "学校公布的规格和可选值", cmdline("spec", "show", string(d.spec.ID)), func() {
+				lines := []string{strings.TrimSpace(d.spec.Name + " " + d.spec.Version), d.spec.Description}
+				for _, r := range constraintRows(d.spec.Options["resourceConstraints"]) {
+					lines = append(lines, r.title+"  "+r.detail)
+				}
+				lines = append(lines, "模板 ID  "+string(d.spec.ID))
+				w.textPage("模板说明", cmdline("spec", "show", string(d.spec.ID)), strings.Join(lines, "\n"))
+			}))
 		}
+	}
+	if d.slot() != "" && !w.Cached {
+		advanced = append(advanced, link("clear-draft", "清除本机草稿", "恢复默认时限、清理策略和创建方式", "", func() {
+			if w.clearDraft(d.slot()) {
+				d.limit, d.policy.Cleanup, d.allocateOnly = d.defaultLimit, d.defaultCleanup, false
+				w.notice = "已清除本机草稿"
+			}
+		}))
+	}
+	if len(advanced) > 0 {
+		v.groups = append(v.groups, navGroup{key: "advanced", title: "高级选项", summary: "创建方式、强停、估价、模板说明与草稿", items: advanced})
 	}
 	return v
 }
@@ -422,7 +481,7 @@ func (d *draft) change(title string) change {
 		}
 	}
 	if d.instance == nil {
-		op.facts = append(op.facts, "连接方式  默认启动并验证 SSH。Web IDE 按节点提供的服务显示。", "获得计算预留或保留存储可能产生费用。实际计费起点与金额以学校账单为准。")
+		op.facts = append(op.facts, "连接方式  默认启动并验证 SSH。Web IDE 按节点提供的服务显示。", domain.BillingNoticeCreate)
 	}
 	if d.limit != "" {
 		policy.Until = time.Time{}

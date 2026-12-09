@@ -1,23 +1,29 @@
 package control
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
 
 	"bupt.local/cli/internal/domain"
 	"bupt.local/cli/internal/state"
+	"bupt.local/cli/internal/wire"
 )
 
 // Only the controller resolves the credential. The client supplies a model ID,
 // its editable inputs and a key ID, never an arbitrary HTTP request.
 type modelRunner interface {
 	RunModelTrial(context.Context, string, domain.TrialRequest, string) (domain.TrialResult, error)
+}
+type streamModelRunner interface {
+	StreamModelTrial(context.Context, string, domain.TrialRequest, string, func(domain.TrialDelta) error) (domain.TrialResult, error)
 }
 type preparedTrial struct {
 	gateway      modelRunner
@@ -42,6 +48,56 @@ func (c *Controller) modelTrial(ctx context.Context, profile string, p Params) (
 		_ = c.Vault.Delete(call.effect)
 	}
 	return result, err
+}
+
+// HandleModelStream serves owner-only streaming model trials over framed RPC,
+// reusing the exact same credential, scope, and idempotency checks as portal.trial.
+func (c *Controller) HandleModelStream(ctx context.Context, request domain.RPCRequest, p Params, reader *bufio.Reader, conn io.ReadWriteCloser) bool {
+	if request.Method != "portal.trial.stream" {
+		return false
+	}
+	if request.Profile == "" {
+		request.Profile = c.Configuration().Selected
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer func() { stop(); cancel(); _ = conn.Close() }()
+	fail := func(err error) { _ = streamAck(conn, request.ID, nil, err) }
+
+	call, e := c.prepareTrial(ctx, request.Profile, p)
+	if e != nil {
+		fail(e)
+		return true
+	}
+	defer c.modelCalls.CompareAndDelete(call.effect, call.id)
+
+	if streamAck(conn, request.ID, map[string]any{"model": call.request.Model, "kind": call.request.Kind}, nil) != nil {
+		return true
+	}
+	go watchOutputStream(reader, cancel)
+	w := &wire.Writer{W: conn}
+	emitDelta := func(d domain.TrialDelta) error {
+		return w.Frame(wire.Output, append(domain.Result(d), '\n'))
+	}
+	var result domain.TrialResult
+	var err error
+	if streamer, ok := call.gateway.(streamModelRunner); ok {
+		result, err = streamer.StreamModelTrial(ctx, call.base, call.request, call.secret, emitDelta)
+	} else {
+		result, err = call.gateway.RunModelTrial(ctx, call.base, call.request, call.secret)
+		if err == nil && result.Answer != "" {
+			_ = emitDelta(domain.TrialDelta{Text: result.Answer, Finish: result.Finish})
+		}
+	}
+	if definiteModelResult(err) {
+		defer c.lockLogin(request.Profile)()
+		_ = c.Vault.Delete(call.effect)
+	}
+	if err == nil {
+		_ = w.Frame(wire.Progress, domain.Result(map[string]any{"result": result}))
+	}
+	streamFinish(w, 0, err)
+	return true
 }
 
 func definiteModelResult(err error) bool {

@@ -64,7 +64,7 @@ func fixtureWorkspace(t *testing.T, f *fixtureBackend) *workspace {
 	s.SetSize(80, 24)
 	w := &workspace{Options: Options{Config: cfg, Backend: f, Timeout: time.Second}, screen: s, ctx: ctx, events: make(chan func(), 16), hasReport: true,
 		report: domain.StatusReport{Profile: "test", Platform: "authenticated", Gateway: "authenticated", Source: "live", SnapshotAvailable: true, Instances: []domain.Instance{{ID: "101", Name: "gpu-dev", State: "stopped"}}, Runs: []domain.Run{}}}
-	w.pages = []*page{{title: "校园算力平台", command: "bupt status", build: w.home}}
+	w.initShell()
 	return w
 }
 func click(t *testing.T, w *workspace, key string) {
@@ -105,8 +105,7 @@ func TestNavigationPreviewsThenSubmitsOnceByStableID(t *testing.T) {
 	}}
 	w := fixtureWorkspace(t, f)
 	w.report.Instances[0].Reserved = true
-	click(t, w, "compute")
-	click(t, w, "instances")
+	w.switchTab(tabCompute)
 	click(t, w, "101")
 	click(t, w, "start")
 	if len(f.observed()) != 0 {
@@ -165,10 +164,7 @@ func TestCachedBrowsingAndCancelOfSlowList(t *testing.T) {
 	w.Cached = true
 	w.refreshStatus(true)
 	waitFor(t, w, func() bool { return !w.refreshing })
-	click(t, w, "compute")
-	w.showHelp()
-	click(t, w, "tools")
-	click(t, w, "group/data")
+	w.switchTab(tabResources)
 	click(t, w, "stores")
 	if w.current().problem == "" || len(f.observed()) != 1 {
 		t.Fatal(f.observed())
@@ -187,7 +183,7 @@ func TestCachedBrowsingAndCancelOfSlowList(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("leaving a page did not cancel its fetch")
 	}
-	if w.current().title != "更多算力工具" || w.current().key != "stores" {
+	if w.current().title != "存储与资源" || w.current().key != "stores" {
 		t.Fatal(w.current().title, w.current().key)
 	}
 }
@@ -210,7 +206,7 @@ func TestProgressiveScreenFitsSmallTerminalAndIgnoresPastedCommands(t *testing.T
 			}
 			screen.WriteByte('\n')
 		}
-		if !strings.Contains(screen.String(), "校园算力平台") || strings.Contains(screen.String(), "--force-stop") {
+		if !strings.Contains(screen.String(), "模型") || strings.Contains(screen.String(), "--force-stop") {
 			t.Fatalf("wrong first layer: %q", screen.String())
 		}
 	}
@@ -223,12 +219,14 @@ func TestProgressiveScreenFitsSmallTerminalAndIgnoresPastedCommands(t *testing.T
 	w.paste = false
 	area, _ := navigation.Find("compute")
 	w.openArea(area)
-	click(t, w, "instances")
 	w.report.Instances = append(w.report.Instances, domain.Instance{ID: "102", Name: "second"})
-	w.move(1)
+	rows := w.view(w.current()).rows
+	idx := slices.IndexFunc(rows, func(r row) bool { return r.key == "102" })
+	w.move(idx)
 	w.report.Instances[0], w.report.Instances[1] = w.report.Instances[1], w.report.Instances[0]
 	w.draw()
-	if w.current().key != "102" || w.current().focus != 0 {
+	newIdx := slices.IndexFunc(w.view(w.current()).rows, func(r row) bool { return r.key == "102" })
+	if w.current().key != "102" || w.current().focus != newIdx {
 		t.Fatal("selection was retargeted on refresh")
 	}
 }
@@ -236,8 +234,7 @@ func TestProgressiveScreenFitsSmallTerminalAndIgnoresPastedCommands(t *testing.T
 func TestLoginMenuOffersBothSSOMethodsWithoutStartingEither(t *testing.T) {
 	f := &fixtureBackend{}
 	w := fixtureWorkspace(t, f)
-	click(t, w, "tutorial")
-	click(t, w, "access")
+	w.switchTab(tabAccount)
 	click(t, w, "login")
 	choices := w.view(w.current()).rows
 	if len(choices) != 2 || choices[0].command != "bupt login" || choices[1].command != "bupt login --sso-password" || len(f.observed()) != 0 {
@@ -261,8 +258,6 @@ func TestTwoServicesExposeModelDetailsAndContextualKeyCreation(t *testing.T) {
 		return page, nil
 	}}
 	w := fixtureWorkspace(t, f)
-	click(t, w, "api")
-	waitFor(t, w, func() bool { return !w.current().loading })
 	click(t, w, "model")
 	waitFor(t, w, func() bool { return !w.current().loading })
 	click(t, w, "m-1")
@@ -281,8 +276,7 @@ func TestAccountLogoutOpensReviewAndIsHiddenWhenCached(t *testing.T) {
 	f := &fixtureBackend{}
 	w := fixtureWorkspace(t, f)
 	w.acceptAccount(positiveFrame(w.Config.Selected))
-	click(t, w, "tutorial")
-	click(t, w, "access")
+	w.switchTab(tabAccount)
 	click(t, w, "logout")
 	if w.current().title != "退出登录" || w.current().command != "bupt logout" || w.view(w.current()).rows[0].key != "back" || len(f.observed()) != 0 {
 		t.Fatal("logout navigation did not open a cancellable preview")
@@ -296,7 +290,7 @@ func TestAccountLogoutOpensReviewAndIsHiddenWhenCached(t *testing.T) {
 	}
 }
 
-func TestPlannedNavigationTreeThroughHomeShortcuts(t *testing.T) {
+func TestPlannedNavigationTreeThroughTabShell(t *testing.T) {
 	backend := &fixtureBackend{reply: func(_ context.Context, method string, p map[string]any) (any, error) {
 		switch method {
 		case "portal.read":
@@ -310,10 +304,12 @@ func TestPlannedNavigationTreeThroughHomeShortcuts(t *testing.T) {
 		}
 	}}
 	w := fixtureWorkspace(t, backend)
-	home := w.current()
 	names := func(prefix string) []string {
 		var out []string
 		for _, r := range w.view(w.current()).rows {
+			if r.kind == rowSection {
+				continue
+			}
 			if strings.HasPrefix(r.key, prefix) {
 				out = append(out, strings.TrimSuffix(r.title, "  · 当前"))
 			}
@@ -328,43 +324,52 @@ func TestPlannedNavigationTreeThroughHomeShortcuts(t *testing.T) {
 	}
 	for _, width := range []int{60, 80, 120} {
 		w.screen.(tcell.SimulationScreen).SetSize(width, 24)
-		check("", "R  模型 API", "S  裸算力服务器", "U  余额与用量", "?  帮助与反馈")
-		navType(w, "R")
-		check("", "1  在线调试", "2  模型与价格", "3  在我的程序中调用", "4  API 密钥", "5  排行榜")
-		navPress(w, tcell.KeyEscape)
-		navType(w, "S")
-		check("", "1  我的实例", "2  创建实例", "3  资源与价格")
-		w.Cached = true
-		check("", "1  我的实例", "2  创建实例", "3  资源与价格")
-		if r, _ := objectRow(t, w, "new"); r.open != nil {
-			t.Fatal("creation actionable offline")
+		navType(w, "1")
+		check("", "在线调试", "模型与价格", "在我的程序中调用", "API 密钥", "排行榜")
+		navType(w, "2")
+		if _, ok := objectRow(t, w, "101"); !ok {
+			t.Fatal("tab 2 did not land directly on instances")
 		}
-		w.Cached = false
+		navType(w, "]")
+		if w.current().command != "bupt compute job ls --filter kind=job" {
+			t.Fatalf("] did not switch to background jobs: %q", w.current().command)
+		}
+		navType(w, "[")
 		navType(w, "3")
+		if _, ok := objectRow(t, w, "catalog"); !ok {
+			t.Fatal("tab 3 missing flat catalog")
+		}
+		if _, ok := objectRow(t, w, "stores"); !ok {
+			t.Fatal("tab 3 missing flat persistent storage")
+		}
+		if _, ok := objectRow(t, w, "group/more"); !ok {
+			t.Fatal("tab 3 missing folded more compute tools")
+		}
+		click(t, w, "catalog")
 		waitFor(t, w, func() bool { return !w.current().loading })
 		w.draw()
 		if w.current().key != "spec/7" {
 			t.Fatal("utility link displaced the selected resource")
 		}
-		click(t, w, "tools")
-		check("", "▸ 我的工作", "▸ 资源与申请", "▸ 存储与数据", "▸ 项目与费用")
 		navPress(w, tcell.KeyEscape)
-		navPress(w, tcell.KeyEscape)
-		navPress(w, tcell.KeyEscape)
-		navType(w, "U")
+		navType(w, "4")
 		usage := w.current()
 		waitFor(t, w, func() bool { return !usage.loading })
-		check("view/", "1  总览", "2  模型 API", "3  裸算力", "4  趋势", "5  明细")
-		navType(w, "4")
-		if _, ok := objectRow(t, w, "in"); !ok {
-			t.Fatal("trend shortcut missing data")
-		}
-		navType(w, "5")
+		check("view/", "总览", "模型 API", "裸算力", "趋势", "明细")
+		navType(w, "[")
 		if _, ok := objectRow(t, w, "day/1"); !ok || w.current() != usage {
 			t.Fatal("details should be another view of the same workspace")
 		}
-		navPress(w, tcell.KeyEscape)
-		navType(w, "?")
+		navType(w, "[")
+		if _, ok := objectRow(t, w, "in"); !ok {
+			t.Fatal("[ sub-view switch missing trend data")
+		}
+		click(t, w, "view/overview")
+		navType(w, "5")
+		if w.current().title != navigation.AccountTitle {
+			t.Fatalf("tab 5 did not open account: %q", w.current().title)
+		}
+		click(t, w, "help-home")
 		check("", "反馈问题", "使用帮助", "运行诊断", "联系作者", "账户及相关设置")
 		click(t, w, "usage-help")
 		check("", "快捷键说明", "API 使用文档", "申请第一台实例并运行程序")
@@ -377,8 +382,7 @@ func TestPlannedNavigationTreeThroughHomeShortcuts(t *testing.T) {
 		navPress(w, tcell.KeyEscape)
 		navPress(w, tcell.KeyEscape)
 		navPress(w, tcell.KeyEscape)
-		if w.current() != home {
-			t.Fatal("could not return to the original home")
-		}
+		navPress(w, tcell.KeyEscape)
+		navType(w, "1")
 	}
 }

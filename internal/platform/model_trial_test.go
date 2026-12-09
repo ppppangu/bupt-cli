@@ -178,3 +178,51 @@ func TestModelRateLimitDoesNotResend(t *testing.T) {
 		t.Fatal("ignored inference cooldown", n)
 	}
 }
+
+func TestReadSSETrialResponseStreamingUsageAndSafety(t *testing.T) {
+	req := domain.TrialRequest{Model: "qwen3.8-27b", Kind: "chat", Path: "/chat/completions"}
+	sse := strings.Join([]string{
+		": keepalive",
+		`data: {"id":"resp-1","choices":[{"delta":{"content":"你好，"},"finish_reason":null}]}`,
+		`data: {"id":"resp-1","choices":[{"delta":{"content":"北邮！"},"finish_reason":"stop"}]}`,
+		`data: {"id":"resp-1","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15},"cost_points":0.000014}`,
+		`data: [DONE]`,
+		"",
+	}, "\n")
+	var deltas []string
+	res, err := readSSETrialResponse(req, strings.NewReader(sse), "top-secret-key", "gw-1", time.Now(), func(d domain.TrialDelta) error {
+		if d.Text != "" {
+			deltas = append(deltas, d.Text)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Answer != "你好，北邮！" || strings.Join(deltas, "|") != "你好，|北邮！" {
+		t.Fatalf("unexpected answer=%q deltas=%v", res.Answer, deltas)
+	}
+	if res.Finish != "stop" || res.ResponseID != "resp-1" || res.RequestID != "gw-1" {
+		t.Fatalf("unexpected metadata: %+v", res)
+	}
+	if res.Usage == nil || res.Usage.Total == nil || *res.Usage.Total != 15 || res.CostPoints == nil || *res.CostPoints != 0.000014 {
+		t.Fatalf("unexpected usage/cost: %+v", res)
+	}
+
+	// Secret echo must be rejected immediately.
+	leak := `data: {"choices":[{"delta":{"content":"echo top-secret-key"}}]}` + "\n"
+	_, err = readSSETrialResponse(req, strings.NewReader(leak), "top-secret-key", "gw-2", time.Now(), nil)
+	assertCode(t, err, "MODEL_PROTOCOL")
+
+	// Mid-stream I/O error returns MODEL_RESULT_UNKNOWN while keeping partial answer.
+	broken := io.MultiReader(strings.NewReader(`data: {"choices":[{"delta":{"content":"一半"}}]}`+"\n"), failingReader{})
+	partial, err := readSSETrialResponse(req, broken, "top-secret-key", "gw-3", time.Now(), nil)
+	assertCode(t, err, "MODEL_RESULT_UNKNOWN")
+	if partial.Answer != "一半" {
+		t.Fatalf("lost partial answer: %q", partial.Answer)
+	}
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }

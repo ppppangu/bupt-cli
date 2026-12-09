@@ -16,11 +16,16 @@ type trialEditor struct {
 	done      bool
 	message   string
 	save      func(string)
+	submit    func()
 }
 
 func (w *workspace) editTrialText(title, value string, save func(string)) {
+	w.editTrialTextWithSubmit(title, value, save, nil)
+}
+
+func (w *workspace) editTrialTextWithSubmit(title, value string, save func(string), submit func()) {
 	text := []rune(value)
-	w.current().editor = &trialEditor{title: title, text: text, pos: len(text), size: len(value), save: save}
+	w.current().editor = &trialEditor{title: title, text: text, pos: len(text), size: len(value), save: save, submit: submit}
 }
 
 func (e *trialEditor) insert(r rune) {
@@ -140,6 +145,17 @@ func (w *workspace) trialEditKey(key *tcell.EventKey) {
 	finish := func() {
 		p.editor = nil
 		e.save(string(e.text))
+		w.notice = "已保存草稿"
+	}
+	cancel := func() {
+		p.editor = nil
+		w.notice = "已取消编辑，原值保留"
+	}
+	sendNow := func() {
+		finish()
+		if e.submit != nil {
+			e.submit()
+		}
 	}
 	if e.done {
 		switch k {
@@ -149,17 +165,31 @@ func (w *workspace) trialEditKey(key *tcell.EventKey) {
 		case tcell.KeyTab, tcell.KeyBacktab, tcell.KeyUp, tcell.KeyLeft:
 			e.done = false
 			return
-		case tcell.KeyCtrlC, tcell.KeyEscape, tcell.KeyCtrlS, tcell.KeyCtrlD:
+		case tcell.KeyCtrlC, tcell.KeyEscape, tcell.KeyCtrlS, tcell.KeyCtrlD, tcell.KeyF2:
 		default:
 			return
 		}
 	}
 	switch k {
-	case tcell.KeyEscape, tcell.KeyCtrlC, tcell.KeyCtrlS:
+	case tcell.KeyEscape, tcell.KeyCtrlC:
+		cancel()
+	case tcell.KeyCtrlS:
 		finish()
+	case tcell.KeyF2:
+		sendNow()
 	case tcell.KeyCtrlD:
-		e.message = "Esc 保留草稿，回到工作台选择「发送请求」。"
-	case tcell.KeyEnter, tcell.KeyCtrlJ:
+		if e.submit != nil {
+			e.message = "Ctrl+S 保存草稿，F2 直接发送，Esc 取消编辑。"
+		} else {
+			e.message = "Ctrl+S 保存草稿，Esc 取消编辑。"
+		}
+	case tcell.KeyEnter:
+		if key.Modifiers()&tcell.ModCtrl != 0 && e.submit != nil {
+			sendNow()
+		} else {
+			e.insert('\n')
+		}
+	case tcell.KeyCtrlJ:
 		e.insert('\n')
 	case tcell.KeyRune:
 		if !unicode.IsControl(key.Rune()) {
@@ -228,11 +258,15 @@ func (w *workspace) drawTrialEditor(width, height int, c palette) {
 	}
 	put(s, 2, height-4, limit, e.message, c.warning)
 	if e.done {
-		put(s, 2, height-3, limit, "› 完成编辑", c.selected)
+		put(s, 2, height-3, limit, "› 完成并保存", c.selected)
 	} else {
 		s.ShowCursor(left+min(cx, limit-1), start+cy-top)
 	}
-	put(s, 2, height-2, limit, "Enter 换行  Esc 保留草稿并返回", c.base)
-	put(s, 2, height-1, limit, "Tab 完成编辑  Ctrl+U 清空", c.muted)
+	hint := "Enter 换行  Ctrl+S 保存  Esc 取消"
+	if e.submit != nil {
+		hint = "Enter 换行  Ctrl+S 保存  F2 发送  Esc 取消"
+	}
+	put(s, 2, height-2, limit, hint, c.base)
+	put(s, 2, height-1, limit, "Tab 完成按钮  Ctrl+U 清空", c.muted)
 	s.Show()
 }

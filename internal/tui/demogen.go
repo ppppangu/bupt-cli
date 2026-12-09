@@ -39,7 +39,7 @@ func (demoBackend) Call(_ context.Context, method string, params, out any) error
 }
 
 func (demoBackend) Stream(context.Context, string, any, io.Reader, io.Writer) (map[string]any, error) {
-	return nil, fmt.Errorf("demo backend does not stream")
+	return nil, domain.E("UNSUPPORTED", "demo backend does not stream")
 }
 
 var demoModels = []domain.PortalModel{
@@ -169,7 +169,7 @@ func demoWorkspace(home string) (*workspace, error) {
 			Routes: []domain.Route{{InstanceID: "101", NodeID: "7", State: "ready"}, {InstanceID: "103", NodeID: "3", State: "ready"}},
 		},
 	}
-	w.pages = []*page{{title: "校园算力平台", command: "bupt status", build: w.home}}
+	w.initShell()
 	s.SetSize(72, 24)
 	w.draw()
 	return w, nil
@@ -300,43 +300,43 @@ func GenerateDemoFrames(dir string) error {
 	if e := j.frame("api-home"); e != nil {
 		return e
 	}
-	if e := j.runeKey('2', "models"); e != nil { // shortcut 2 → 模型与价格
+	if e := j.click("model"); e != nil { // 模型与价格
+		return e
+	}
+	if e := j.frame("models"); e != nil {
 		return e
 	}
 	if e := j.key(tcell.KeyEscape, "back-to-api"); e != nil {
 		return e
 	}
-	if e := j.runeKey('1', "trial-tasks"); e != nil { // shortcut 1 → 在线调试
+	if e := j.click("trial"); e != nil { // 在线调试
+		return e
+	}
+	if e := j.frame("trial-tasks"); e != nil {
 		return e
 	}
 	if e := j.key(tcell.KeyEnter, "model-picker"); e != nil { // 对话 selected → pick chat model
 		return e
 	}
-	if e := j.key(tcell.KeyEnter, "trial-form"); e != nil { // first healthy chat model
+	if e := j.key(tcell.KeyEnter, "chat-workbench"); e != nil { // first healthy chat model
 		return e
 	}
-	if e := j.key(tcell.KeyEnter, "editor"); e != nil { // open the prompt editor
+	if e := j.key(tcell.KeyEscape, "browse-mode"); e != nil { // switch to shortcut bar
 		return e
 	}
-	if e := j.typeFrames("用一句话介绍北邮的算力平台", "typing"); e != nil {
-		return e
-	}
-	if e := j.key(tcell.KeyEscape, "draft-saved"); e != nil {
-		return e
-	}
-	if e := j.key(tcell.KeyDown, "focus-key"); e != nil { // send row is not focusable before a key is chosen
-		return e
-	}
-	if e := j.key(tcell.KeyEnter, "key-picker"); e != nil {
+	if e := j.runeKey('k', "key-picker"); e != nil { // pick API key
 		return e
 	}
 	if e := j.key(tcell.KeyEnter, "key-chosen"); e != nil {
 		return e
 	}
-	if e := j.key(tcell.KeyUp, "focus-send"); e != nil {
+	if e := j.runeKey('i', "composer"); e != nil { // return to persistent composer
 		return e
 	}
-	j.w.handleKey(tcell.NewEventKey(tcell.KeyEnter, 0, 0)) // submit; capture the pending state before the reply lands
+	if e := j.typeFrames("用一句话介绍北邮的算力平台", "typing"); e != nil {
+		return e
+	}
+	j.w.handleKey(tcell.NewEventKey(tcell.KeyEnter, 0, 0)) // submit; capture pending state before reply lands
 	if e := j.frameRaw("submitting"); e != nil {
 		return e
 	}
@@ -358,13 +358,22 @@ func GenerateDemoFrames(dir string) error {
 	if e := j.frame("compute-home"); e != nil {
 		return e
 	}
-	if e := j.runeKey('3', "catalog"); e != nil { // shortcut 3 → 资源与价格
+	if e := j.runeKey('3', "resources-tab"); e != nil { // tab 3 → 存储与资源
 		return e
 	}
-	if e := j.key(tcell.KeyEscape, "back-to-compute"); e != nil {
+	if e := j.click("catalog"); e != nil { // 资源与价格
 		return e
 	}
-	if e := j.runeKey('2', "pick-template"); e != nil { // shortcut 2 → 创建实例
+	if e := j.frame("catalog"); e != nil {
+		return e
+	}
+	if e := j.key(tcell.KeyEscape, "back-to-resources"); e != nil {
+		return e
+	}
+	if e := j.runeKey('2', "back-to-compute"); e != nil { // tab 2 → 实例与作业
+		return e
+	}
+	if e := j.runeKey('n', "pick-template"); e != nil { // shortcut n → 创建实例
 		return e
 	}
 	if e := j.key(tcell.KeyEnter, "create-form"); e != nil { // first template
@@ -373,25 +382,25 @@ func GenerateDemoFrames(dir string) error {
 	if e := j.key(tcell.KeyDown, "focus-limit"); e != nil {
 		return e
 	}
-	if e := j.key(tcell.KeyDown, "focus-create-mode"); e != nil {
-		return e
-	}
-	if e := j.key(tcell.KeyDown, "focus-estimate"); e != nil {
-		return e
-	}
-	if e := j.key(tcell.KeyDown, "focus-preview"); e != nil {
-		return e
-	}
-	if e := j.key(tcell.KeyDown, "focus-force-stop"); e != nil {
+	if e := j.key(tcell.KeyDown, "focus-cleanup"); e != nil {
 		return e
 	}
 	if e := j.key(tcell.KeyDown, "focus-options"); e != nil {
 		return e
 	}
-	if e := j.key(tcell.KeyDown, "focus-spec"); e != nil {
+	if e := j.key(tcell.KeyDown, "focus-preview"); e != nil {
 		return e
 	}
-	if e := j.key(tcell.KeyEnter, "template-notes"); e != nil { // 查看模板说明
+	if e := j.click("group/advanced"); e != nil { // expand 高级选项
+		return e
+	}
+	if e := j.frame("advanced-open"); e != nil {
+		return e
+	}
+	if e := j.click("spec"); e != nil { // 查看模板说明
+		return e
+	}
+	if e := j.frame("template-notes"); e != nil {
 		return e
 	}
 	if e := j.key(tcell.KeyEscape, "back-to-form"); e != nil {
@@ -400,10 +409,7 @@ func GenerateDemoFrames(dir string) error {
 	if e := j.key(tcell.KeyEscape, "back-to-templates"); e != nil {
 		return e
 	}
-	if e := j.key(tcell.KeyEscape, "back-to-compute-2"); e != nil {
-		return e
-	}
-	if e := j.runeKey('1', "instances"); e != nil { // shortcut 1 → 我的实例
+	if e := j.key(tcell.KeyEscape, "instances"); e != nil {
 		return e
 	}
 	if e := j.typeFrames("/gpu", "filter"); e != nil {
@@ -421,10 +427,10 @@ func GenerateDemoFrames(dir string) error {
 	if e := j.key(tcell.KeyEnter, "filter-apply"); e != nil { // close the filter input
 		return e
 	}
-	if e := j.key(tcell.KeyUp, "focus-llm"); e != nil { // move back to the running instance
+	if e := j.click("101"); e != nil { // open running instance detail
 		return e
 	}
-	if e := j.key(tcell.KeyRight, "instance-detail"); e != nil {
+	if e := j.frame("instance-detail"); e != nil {
 		return e
 	}
 

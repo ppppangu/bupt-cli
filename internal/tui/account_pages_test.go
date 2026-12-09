@@ -38,8 +38,6 @@ func TestLoginRefreshesMetadataOnExamplesAndTrialPages(t *testing.T) {
 			}
 			w.startAccountView()
 			stream := b.stream(t, true)
-			click(t, w, "api")
-			waitFor(t, w, func() bool { return !w.current().loading })
 			click(t, w, tc.entry)
 			if tc.entry == "trial" {
 				waitFor(t, w, func() bool { return !w.current().loading })
@@ -51,12 +49,16 @@ func TestLoginRefreshesMetadataOnExamplesAndTrialPages(t *testing.T) {
 				t.Fatal("partial metadata did not register a recoverable rejection")
 			}
 			hasDraft := tc.entry == "trial" || tc.denied == "guide"
-			if hasDraft {
+			if tc.entry == "trial" {
+				// Chat workbench starts focused in composer; type directly.
+				navType(w, "临时输入")
+			} else if hasDraft {
 				click(t, w, "prompt")
 				trialKey(w, tcell.KeyCtrlU)
 				typeTrialText(w, "临时输入")
 			}
 			editor := w.current().editor
+			cw, _ := p.custom.(*chatWorkbench)
 			before := len(b.observed())
 			authorized.Store(true)
 			stream.send(t, positiveFrame(w.Config.Selected))
@@ -84,25 +86,18 @@ func TestLoginRefreshesMetadataOnExamplesAndTrialPages(t *testing.T) {
 			if len(b.observed()) != before+expected || p.problem != "" {
 				t.Fatal("metadata was not refreshed exactly once per section", b.observed())
 			}
-			rows := w.view(p).rows
 			if tc.entry == "trial" {
-				var key bool
-				for _, r := range rows {
-					key = key || r.key == "key" && strings.Contains(r.detail, "new-key")
+				if cw == nil || cw.form.key != "new-key" || cw.composerText() != "临时输入" {
+					t.Fatalf("chat workbench did not restore key and retain draft: key=%q draft=%q", cw.form.key, cw.composerText())
 				}
-				if !key || w.current().editor != editor {
-					t.Fatal("trial did not show the restored key and retain the editor")
-				}
+				return
+			}
+			if w.current().editor != nil {
 				trialKey(w, tcell.KeyCtrlS)
-			} else {
-				if w.current().editor != nil {
-					trialKey(w, tcell.KeyEscape)
-				}
-				click(t, w, "base")
-				if string(w.screen.(tcell.SimulationScreen).GetClipboardData()) != "https://example.edu/v1" {
-					t.Fatal("missing recovered gateway")
-				}
-
+			}
+			click(t, w, "base")
+			if string(w.screen.(tcell.SimulationScreen).GetClipboardData()) != "https://example.edu/v1" {
+				t.Fatal("missing recovered gateway")
 			}
 			if hasDraft {
 				for _, r := range w.view(w.current()).rows {

@@ -191,14 +191,6 @@ class Terminal:
         self.send(b"\x1b")
         self.settle(.20)
 
-    def root(self):
-        for _ in range(9):
-            self.settle()
-            if "校园算力平台" in self.screen.text() and "创建、连接和管理" in self.screen.text():
-                return
-            self.esc()
-        self.expect("校园算力平台", "创建、连接和管理")
-
     def choose(self, title, picker=False):
         self.send("/\x15" + title)
         self.settle()
@@ -213,15 +205,12 @@ class Terminal:
         self.send("\x15" + value + "\r")
         self.settle()
 
-    def question(self, value):
-        self.choose("你的问题")
-        self.expect("编辑 · 你的问题", "Esc 保留草稿")
-        self.send("\x15" + value + "\x13")
-        self.settle()
-
-    def quit(self):
+    def quit(self, confirm=False):
         end = len(self.transcript)
         self.send("q")
+        if confirm:
+            self.expect("确认退出")
+            self.send("y")
         if self.wait() != 0:
             raise AssertionError(self.screen.text())
         self.settle(.05)
@@ -244,18 +233,18 @@ class Terminal:
 
 
 def open_create(t):
-    t.choose("裸算力")
-    t.expect("我的实例")
     t.send("3")
+    t.expect("资源与模板", "资源与价格")
+    t.choose("资源与价格")
     t.expect("资源与价格", "gpu-a")
     t.choose("gpu-a")
     t.expect("用此模板创建")
     t.choose("用此模板创建")
-    t.expect("实例名称", "运行上限")
+    t.expect("实例名称", "运行上限", "到期清理策略")
 
 
 def journey(t, workdir):
-    t.expect("校园算力平台")
+    t.expect("模型与调用", "在线调试")
     open_create(t)
     t.choose("实例名称")
     t.send("discard-this")
@@ -282,31 +271,36 @@ def journey(t, workdir):
     t.expect("已停止", seconds=21)
     print("A: priced create → SSH input/output → same TUI → confirmed stop", flush=True)
 
-    t.root()
+    # Jump straight to Tab 1 (模型 API) from deep inside instance detail.
+    t.send("1")
     t.resize(70, 22)
-    t.expect("校园算力平台")
-    t.choose("模型 API")
-    t.expect("模型与价格")
+    t.expect("模型 API", "模型与价格")
     t.resize(110, 34)
-    t.send("2")
+    t.expect("1 模型", "2 实例与作业", "3 存储与资源", "4 账单", "5 账户")
+    t.choose("模型与价格")
     t.expect("fixture-chat", "0.25")
     t.choose("fixture-chat")
     t.expect("在线调试")
     t.choose("在线调试")
-    t.expect("你的问题", "fixture-chat")
-    t.choose("调用密钥")
+    t.expect("对话 · fixture-chat", "未选密钥")
+    t.esc()
+    t.expect("浏览态")
+    t.send("k")
     t.expect("Primary key", "Backup key")
     t.choose("Primary key", picker=True)
-    t.choose("发送请求")
-    t.expect("请先补全输入")
-    t.question("first-question")
-    t.choose("发送请求")
+    t.expect("Primary key")
+    t.send("i")
+    t.expect("输入态")
+    t.send("\r")
+    t.expect("请先输入问题后再发送")
+    t.send("first-question\r")
     t.expect("answer-to-first-question", "1.25")
-    t.question("second-question")
-    t.choose("发送请求")
+    t.send("second-question\r")
     t.expect("answer-to-second-question", "1.25", "6 Token")
 
-    t.choose("生成调用代码")
+    t.esc()
+    t.expect("浏览态")
+    t.send("g")
     t.expect("代码工作台", "示例格式")
     t.choose("示例格式")
     t.expect("Python 标准库")
@@ -319,54 +313,56 @@ def journey(t, workdir):
     t.send("example.py\r")
     t.until(lambda: (Path(workdir) / "example.py").is_file(), "Python export")
     t.choose("在线调试")
-    t.expect("本页筛选  /生成调用代码")
-    t.send(b"\x7f")
     t.expect("second-question", "Primary key")
-    print("C: Python export and retained draft/key in the same TUI", flush=True)
+    print("C: Python export and retained multi-turn chat/key in the same TUI", flush=True)
 
-    t.question("unknown-response")
-    t.choose("发送请求")
-    t.expect("核查近期 API 用量")
-    t.choose("发送请求")
-    t.expect("结果未知")
-    t.choose("反馈此问题")
+    t.send("i")
+    t.send("unknown-response\r")
+    t.expect("结果未知", "按 u 核查用量")
+    t.send("i")
+    t.send("retry-blocked\r")
+    t.expect("先按 u 核查近期用量")
+    t.send("\x15")
+    t.esc()
+    t.expect("浏览态")
+    t.send("f")
     t.expect("反馈邮件预览", "MODEL_RESULT_UNKNOWN", "结果或扣费待核查")
     t.esc()
     t.expect("结果未知")
-    t.choose("核查近期 API 用量")
-    t.expect("已核查")
+    t.send("u")
+    t.expect("核查近期 API 用量", "已核查")
     t.choose("已核查，允许手动发起新请求", picker=True)
-    t.question("expired-key")
-    t.choose("发送请求")
+    t.expect("对话 · fixture-chat")
+    t.send("i")
+    t.send("expired-key\r")
     t.expect("所选 Key 已失效")
     t.send("r")
-    t.send(b"\x7f")
     t.expect("Backup key")
-    t.question("insufficient")
-    t.choose("发送请求")
+    t.send("i")
+    t.send("insufficient\r")
     t.expect("余额不足")
-    print("B: edit, resend, tokens/cost, invalid input, unknown response, expired key, insufficient balance", flush=True)
+    print("B: streaming multi-turn chat, empty input, unknown response, expired key, insufficient balance", flush=True)
 
-    t.root()
-    t.choose("余额与用量")
-    t.expect("余额与用量", "模型账户余额")
-    t.send("2")
-    t.expect("2  模型 API")
+    # Jump straight to Tab 4 (账单) and switch sub-views with '[' / ']'.
+    t.send("4")
+    t.expect("总览  · 当前", "模型账户余额")
+    t.send("]")
+    t.expect("模型 API  · 当前", "统计周期")
     t.choose("统计周期")
     t.expect("近 30 天")
     t.choose("近 30 天", picker=True)
     t.expect("统计周期  近 30 天")
-    t.send("3")
+    t.send("]")
     t.expect("本期计量", "3.00 积分")
     t.choose("查看这些账单的明细")
     t.expect("账单明细 1/2")
     t.choose("下一页账单")
     t.expect("账单明细 2/2", "bill-01")
-    t.send("1")
+    t.send("]")
     t.expect("模型账户余额")
     t.send("r")
     t.expect("模型账户余额", "27.25")
-    print("D: shared time range, two school pages, deduplicated points, detail pagination", flush=True)
+    print("D: global tab switch, '['/']' sub-views, shared period, deduplicated points, detail pagination", flush=True)
     t.quit()
 
 
@@ -379,11 +375,15 @@ def exercise_drafts(argv, workdir):
     for before, after, action in steps:
         t = Terminal(argv, workdir)
         try:
-            t.expect("校园算力平台")
+            t.expect("模型与调用", "在线调试")
             open_create(t)
             if before:
-                t.expect(before, "仅申请或分配")
+                t.expect(before)
                 assert "session-only-label" not in t.screen.text()
+                t.send("/\x15创建方式\r")
+                t.expect("仅申请或分配")
+                t.send(b"\x7f")
+                t.expect("实例名称", before)
             if after:
                 t.edit("实例名称", "session-only-label")
                 t.edit("运行上限", after)
@@ -397,10 +397,10 @@ def exercise_drafts(argv, workdir):
                 if action == "clear":
                     t.choose("清除本机草稿")
                     t.expect("已清除本机草稿")
-                t.quit()
+                t.quit(confirm=(action == "normal"))
         finally:
             t.close()
-    print("drafts: normal exit, SIGKILL recovery, clear; free text did not persist", flush=True)
+    print("drafts: normal exit with quit confirm, SIGKILL recovery, clear; free text did not persist", flush=True)
 
 
 if __name__ == "__main__":

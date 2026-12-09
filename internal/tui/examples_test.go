@@ -137,7 +137,8 @@ func TestOfflineExamplesRetainBaseAndReadOnlyTutorial(t *testing.T) {
 	}
 	w.back()
 	before := len(b.observed())
-	click(t, w, "tutorial")
+	w.switchTab(tabAccount)
+	click(t, w, "help-home")
 	click(t, w, "usage-help")
 	click(t, w, "keys")
 	if w.current().command != "bupt help tutorial keys" {
@@ -225,7 +226,7 @@ func TestContextHelpDiscoverableAndScrollableOnSmallTerminal(t *testing.T) {
 	w.statusErr = "控制器暂不可用"
 	w.handleKey(tcell.NewEventKey(tcell.KeyRune, '?', 0))
 	w.draw()
-	if !strings.Contains(line(w.listTop, 40), "Enter") {
+	if !strings.Contains(line(w.listTop, 40), "Ctrl+K") && !strings.Contains(line(w.listTop, 40), "1–5") {
 		t.Fatal("shortcuts not visible", line(w.listTop, 40))
 	}
 	w.move(len(w.view(w.current()).rows) - 1)
@@ -254,7 +255,6 @@ func TestModelToPythonKeepsModelAndNamedKey(t *testing.T) {
 	}}
 	w := fixtureWorkspace(t, b)
 	open := func(key string) { click(t, w, key); waitFor(t, w, func() bool { return !w.current().loading }) }
-	open("api")
 	open("model")
 	open(id)
 	open("guide")
@@ -314,7 +314,7 @@ func TestWorkbenchRoundTripPreservesCodeContextAndModalCancellation(t *testing.T
 	open("prompt")
 	trialKey(w, tcell.KeyCtrlU)
 	typeTrialText(w, "我的代码输入")
-	trialKey(w, tcell.KeyEscape)
+	trialKey(w, tcell.KeyCtrlS)
 	open("setup")
 	navType(w, "/实验")
 	navPress(w, tcell.KeyEscape)
@@ -335,14 +335,15 @@ func TestWorkbenchRoundTripPreservesCodeContextAndModalCancellation(t *testing.T
 	}
 	open("trial")
 	trial := w.current()
-	open("model")
+	trialKey(w, tcell.KeyEscape) // exit chat composer to browse mode
+	navType(w, "m")              // switch model via top bar shortcut
 	if _, ok := objectRow(t, w, "embed"); ok {
 		t.Fatal("incompatible trial model offered")
 	}
 	open("chat-b")
-	open("prompt")
-	typeTrialText(w, "试验")
-	trialKey(w, tcell.KeyEscape)
+	navType(w, "i") // focus chat composer
+	navType(w, "试验")
+	trialKey(w, tcell.KeyEscape) // browse mode
 	w.back()
 	if w.current() != code || code.key != "trial" {
 		t.Fatal("lost source focus")
@@ -352,10 +353,11 @@ func TestWorkbenchRoundTripPreservesCodeContextAndModalCancellation(t *testing.T
 		t.Fatal("implicit back changed the original code")
 	}
 	open("trial")
-	open("prompt")
-	typeTrialText(w, "带回")
-	trialKey(w, tcell.KeyEscape)
-	open("code")
+	navType(w, "带回")
+	trialKey(w, tcell.KeyEscape) // browse mode
+	navType(w, "g")              // export code back to code workbench
+	waitFor(t, w, func() bool { return !w.current().loading })
+	w.view(w.current())
 	if w.current() != code || w.current() == trial || !strings.Contains(code.copyText, "我的代码输入带回") || !strings.Contains(code.copyText, "urllib.request") {
 		t.Fatal("explicit transfer lost format or edited draft", code.copyText)
 	}

@@ -20,6 +20,7 @@ type Draft struct {
 	Version      int       `json:"version"`
 	Updated      time.Time `json:"updated"`
 	Runtime      string    `json:"runtime,omitempty"`
+	Cleanup      string    `json:"cleanup,omitempty"`
 	AllocateOnly bool      `json:"allocate_only,omitempty"`
 	MaxTokens    int       `json:"max_tokens,omitempty"`
 	TopN         int       `json:"top_n,omitempty"`
@@ -81,7 +82,8 @@ func ReadDraft(stateDir, scope string) (Draft, error) {
 
 func validDraft(d Draft) bool {
 	runtime, err := time.ParseDuration(d.Runtime)
-	return (d.Runtime == "" || err == nil && runtime > 0) && d.MaxTokens >= 0 && d.MaxTokens <= 4096 && d.TopN >= 0 && d.TopN <= 16
+	cleanupOK := d.Cleanup == "" || d.Cleanup == "release" || d.Cleanup == "stop" || d.Cleanup == "none"
+	return (d.Runtime == "" || err == nil && runtime > 0) && cleanupOK && d.MaxTokens >= 0 && d.MaxTokens <= 4096 && d.TopN >= 0 && d.TopN <= 16
 }
 
 func draftDirectory(dir string, create bool) error {

@@ -66,13 +66,14 @@ func (w *workspace) staticMetric(key, name, amount string) []row {
 func (w *workspace) leaderboardPage() {
 	const cmd = "bupt api leaderboard"
 	tab := "models"
-	w.push(queryPage(w, "排行榜", cmd, "portal.read", map[string]any{"section": "leaderboard", "cached": w.Cached}, false, func(page domain.PortalContent[domain.PortalLeaderboard]) content {
+	p := queryPage(w, "排行榜", cmd, "portal.read", map[string]any{"section": "leaderboard", "cached": w.Cached}, false, func(page domain.PortalContent[domain.PortalLeaderboard]) content {
 		d := page.Data
 		v := content{fullWidth: true, facts: portalNotes(page.PortalObservation)}
 		width := w.metricWidth()
 		if d.Days > 0 {
 			v.facts = append(v.facts, fmt.Sprintf("近 %d 天", d.Days))
 		}
+		v.facts = append(v.facts, subViewBanner([]exampleChoice{{"models", "模型使用热度"}, {"users", "用户用量榜"}}, tab))
 		current, other := "模型使用热度", "用户用量榜"
 		if tab == "users" {
 			current, other = other, current
@@ -124,7 +125,15 @@ func (w *workspace) leaderboardPage() {
 			}
 		}
 		return v
-	}))
+	})
+	p.stepSubView = func(int) {
+		if tab == "models" {
+			tab = "users"
+		} else {
+			tab = "models"
+		}
+	}
+	w.push(p)
 }
 
 func (w *workspace) leaderboardPreference() {

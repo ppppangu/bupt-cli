@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -37,7 +36,19 @@ type Options struct {
 	Cached, NoColor bool
 	Timeout         time.Duration
 }
+type rowKind uint8
+
+const (
+	rowAction rowKind = iota
+	rowInfo
+	rowSection
+	rowPrimary
+	rowDanger
+)
+
 type row struct {
+	kind                        rowKind
+	hotkey                      rune
 	prose                       bool
 	aliases                     string
 	forward, recovery           bool
@@ -66,12 +77,26 @@ type content struct {
 	rows        []row
 	empty       string
 }
+type customView interface {
+	Draw(w *workspace, cols, height int, c palette)
+	HandleKey(w *workspace, e *tcell.EventKey) bool
+	HandleMouse(w *workspace, e *tcell.EventMouse) bool
+	Dirty() bool
+	HelpText() string
+}
+
 type page struct {
 	incident          feedback.Incident
+	custom            customView
 	onLeave           func()
 	onFocus           func(string)
 	newKeyID          string
 	overlay           bool
+	quitConfirm       bool
+	palette           bool
+	dirty             func() bool
+	stepSubView       func(int)
+	setComputeSub     func(string)
 	shortcuts         map[rune]string
 	acceptDraft       func(*trialForm)
 	bench             string
@@ -139,7 +164,12 @@ type workspace struct {
 	inputEvents                                        chan tcell.Event
 	inputDone                                          chan struct{}
 	events                                             chan func()
+	tabs                                               []workspaceTab
+	activeTab                                          int
+	tabHits                                            []tabHit
 	pages                                              []*page
+	cachedModels                                       []domain.PortalModel
+	cachedKeys                                         []domain.PortalKey
 	report                                             domain.StatusReport
 	hasReport, refreshing                              bool
 	statusCancel                                       context.CancelFunc
@@ -169,7 +199,7 @@ func runScreen(ctx context.Context, o Options, s tcell.Screen) error {
 		o.Timeout = 30 * time.Second
 	}
 	w := &workspace{Options: o, ctx: ctx, screen: s, events: make(chan func(), 16)}
-	w.pages = []*page{{title: "校园算力平台", command: "bupt status", build: w.home}}
+	w.initShell()
 	w.startAccountView()
 	s.EnableMouse(tcell.MouseButtonEvents)
 	s.EnablePaste()
@@ -334,6 +364,7 @@ func (w *workspace) push(p *page) {
 		p.area = w.current().area
 	}
 	w.pages = append(w.pages, p)
+	w.syncActiveTab()
 	w.notice = ""
 	w.input = nil
 	w.filtering = false
@@ -378,6 +409,7 @@ func (w *workspace) back() {
 		p.priceDraft.quote.cancel()
 	}
 	w.pages = w.pages[:len(w.pages)-1]
+	w.syncActiveTab()
 	if p.unsubmitted {
 		w.notice = "已返回修改，操作未提交"
 	}
@@ -429,6 +461,9 @@ func (w *workspace) fetchPage(p *page, refresh bool) {
 			if build != nil {
 				// Composite reads render their available sections and any errors in place.
 				p.build = build
+				if p.custom != nil {
+					p.build()
+				}
 			}
 			if err != nil {
 				p.problemCode = errorCode(err)
@@ -574,8 +609,7 @@ func (w *workspace) view(p *page) content {
 	}
 	if len(v.groups) > 0 {
 		if p.filter != "" {
-			q := strings.ToLower(p.filter)
-			v.rows = slices.DeleteFunc(slices.Clone(v.rows), func(r row) bool { return !r.matches(q) })
+			v.rows = filterRows(v.rows, strings.ToLower(p.filter))
 		}
 		v.rows = append(v.rows, w.groupRows(p, v.groups)...)
 	}
@@ -589,15 +623,8 @@ func (w *workspace) view(p *page) content {
 		v.rows = append(v.rows, w.feedbackAction(issue))
 	}
 	v = w.completeFields(p, v)
-	if len(v.groups) == 0 && p.filter != "" {
-		query := strings.ToLower(p.filter)
-		filtered := make([]row, 0, len(v.rows))
-		for _, r := range v.rows {
-			if r.matches(query) {
-				filtered = append(filtered, r)
-			}
-		}
-		v.rows = filtered
+	if len(v.groups) == 0 && p.filter != "" && !p.palette {
+		v.rows = filterRows(v.rows, strings.ToLower(p.filter))
 		v.empty = "本页没有匹配项，按 / 修改或按退格清除。"
 	}
 	if len(v.rows) == 0 {
@@ -634,17 +661,28 @@ func (w *workspace) showHelp() {
 	if p.title == "本页帮助" {
 		return
 	}
-	instructions := "↑↓ 或 j/k 选择，Enter 执行所选项。Tab / Shift+Tab 切换控件。\n→ 进入可浏览的页面或展开分组，← 返回上一级。\nEsc 返回上一级，/ 本页筛选，退格清除筛选，r 刷新，q 退出。"
+	instructions := "1–5 切换顶层工作区，Ctrl+K 打开全局命令面板，[ / ] 切换页内子视图。\n↑↓ 或 j/k 选择，Enter 执行所选项，Tab / Shift+Tab 切换控件。\n→ 进入可浏览的页面或展开分组，← 或 Esc 返回上一级。\n/ 本页筛选，退格清除筛选，r 刷新，q 退出。"
 	if p.overlay {
 		instructions = "↑↓ 或 j/k 选择，Enter 应用，Esc 取消。/ 筛选，Tab 或 Shift+Tab 切换控件。"
 	}
 	if p.nextKey == "preview" {
-		instructions += "\nSpace 切换授权模型，F2 核对授权。"
+		instructions += "\nF2 核对并进入下一步。"
+		if p.overlay {
+			instructions += " Space 切换勾选。"
+		}
+	} else if p.nextKey != "" {
+		instructions += "\nF2 执行本页主操作。"
 	}
 	if p.shortcuts['n'] != "" {
 		instructions += "\nn 新建当前资源。"
 	}
+	if p.custom != nil {
+		instructions = p.custom.HelpText() + "\n\n1–5 切换顶层工作区，Ctrl+K 全局命令面板，q 退出。"
+	}
 	v := w.view(p)
+	if hotkeys := rowHotkeySummary(v.rows); hotkeys != "" {
+		instructions += "\n本页快捷：" + hotkeys
+	}
 	if p.bench == "code" {
 		instructions += "\nc 复制当前预览，s 另存为新文件。选「环境配置与依赖」可以切换到配置说明。"
 	} else if p.copyText != "" {

@@ -68,7 +68,7 @@ bupt api model invoke MODEL_ID --key KEY_ID --text '用一句话说明什么是�
 
 ## 2. 多轮对话与流式输出
 
-`bupt` 工作台默认每次发送单条消息并展示完整结果。需要在自己的程序里保持上下文或打字机式流式显示时，按标准 OpenAI 格式传入 `messages` 历史或开启 `stream=True`：
+`bupt tui` 的「对话」工作台已原生支持流式输出与会话内多轮上下文（不写入磁盘）。需要在自己的程序里保持上下文或打字机式流式显示时，按标准 OpenAI 格式传入 `messages` 历史或开启 `stream=True`：
 
 {% tabs %}
 {% tab title="流式输出（Streaming）" %}
