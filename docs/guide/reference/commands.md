@@ -10,7 +10,11 @@
 | --- | --- |
 | `bupt --version` / `bupt init` | 查看版本、初始化工作区并启动控制器 |
 | `bupt login` / `bupt logout` | 扫码登录（加 `--sso-password` 用账号密码）或退出当前会话 |
-| `bupt login --agent` / `bupt auth poll --agent` | AI 助手专用的扫码步骤与进度轮询 |
+| `bupt login --agent` / `bupt auth poll --agent --wait-change 15s` | AI 助手专用的扫码步骤与短时等待轮询 |
+| `bupt help --agent` | 一次输出 AI 助手精简语义命令目录与安全标签（JSON） |
+| `bupt skill install --claude --codex` / `bupt skill print` | 一键安装或导出官方 Claude Code / Codex / Agent Skills 规范（支持 `--global`） |
+| `bupt mcp` / `bupt mcp --read-only` / `bupt mcp --list-tools` | 启动 stdio MCP Server（或查看暴露的核心工具列表） |
+| `bupt config set agent_guard.max_points_per_day 20` / `bupt agent reload` | 配置控制器级硬预算护栏并热加载生效 |
 | `bupt auth status` / `bupt agent status` | 检查学校认证与控制器运行状态 |
 | `bupt auth confirm --take-over` | 显式确认接管学校提示的另一处 WebVPN 会话 |
 | `bupt agreement` | 查看学校服务协议（`agreement accept ID --confirm ID` 确认） |
@@ -242,6 +246,7 @@ bupt config
 bupt config explain
 bupt config get
 bupt config set
+bupt config unset
 bupt config validate
 bupt console
 bupt cp
@@ -253,6 +258,7 @@ bupt help
 bupt init
 bupt login
 bupt logout
+bupt mcp
 bupt news
 bupt news read
 bupt news show
@@ -276,6 +282,9 @@ bupt remote order payment-code
 bupt remote order renew
 bupt remote order show
 bupt sftp
+bupt skill
+bupt skill install
+bupt skill print
 bupt ssh
 bupt ssh-config
 bupt ssh-config export

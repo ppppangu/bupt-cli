@@ -1,12 +1,12 @@
 # 让 AI 助手操作 bupt
 
-你可以把 `bupt` 交给 **Claude Code、Codex、Cursor、Cherry Studio 或 Claude Desktop** 等 AI 助手，让它帮你查余额、选 GPU、传代码、跑训练和看日志。整个过程中，**学校扫码认证、每一笔费用授权和控制器级硬预算护栏始终由你掌控**。
+可以把 `bupt` 接入 **Claude Code、Codex、Cursor、Cherry Studio 或 Claude Desktop** 等 AI 助手，让它帮忙查余额、选 GPU、传代码、跑训练和看日志。学校扫码登录与每一笔扣费确认仍由你本人操作，也可以在控制器设置硬预算上限。
 
-**前置条件**：在助手能执行命令的环境中完成[安装与初始化](../getting-started/install.md)。
+**前置条件**：在助手能执行命令的环境中完成[安装与登录](../getting-started/install.md)。
 
-## 1. 一键安装官方 Skill / AGENTS.md
+## 1. 安装内置 Skill / AGENTS.md
 
-不再需要手动复制模板，`bupt` 二进制已内置随版本同步的官方 Skill 与约定。默认**仅写入当前项目目录**，不修改全局环境：
+`bupt` 内置了随版本同步的官方 Skill 与 `AGENTS.md` 模板，直接运行命令安装即可，默认**只写入当前项目目录**：
 
 ```sh
 # Claude Code（写入 .claude/skills/bupt/SKILL.md）
@@ -28,9 +28,9 @@ bupt skill install --claude --global
 bupt skill print --format agents
 ```
 
-## 2. 语义化命令目录（减少试错轮次）
+## 2. 语义化命令目录
 
-助手只需运行一次 `bupt help --agent` 即可获得精简高频命令目录（默认输出 JSON），内置关键参数与安全标签（`mutating`、`cost_bearing`、`destructive`、`supports_dry_run`、`requires_confirm`），天然知道哪些操作必须先 `--dry-run` 报价并向你确认：
+助手运行一次 `bupt help --agent` 即可取得精简的高频命令目录（默认输出 JSON），附带关键参数和安全标签（`mutating`、`cost_bearing`、`destructive`、`supports_dry_run`、`requires_confirm`），用来判断是否需要先 `--dry-run` 核价并征得用户确认：
 
 ```sh
 bupt help --agent
@@ -58,9 +58,9 @@ bupt auth poll --agent --output table
 **注意判断登录完成与保护二维码**：每次轮询退出码为 `0` 只表示成功取到了当前步骤，**登录真正完成以 `stage=complete` 且 `state=authenticated` 为准**。二维码过期后重新运行 `bupt login --agent` 获取新码；切勿把有效二维码发到公开群聊或 Issue 中。
 {% endhint %}
 
-## 4. 控制器级硬预算护栏（`[agent_guard]`）
+## 4. 控制器硬预算护栏（`[agent_guard]`）
 
-在 `~/.bupt/config.toml` 中配置 `[agent_guard]` 后，控制器会对**所有非 `--dry-run` 算力提交（涵盖 CLI、TUI 与 MCP）**强制兜底拦截。该配置仅信任全局配置文件，项目 `.bupt.toml`、环境变量和命令行选项均不可放宽：
+在 `~/.bupt/config.toml` 中配置 `[agent_guard]` 后，控制器会对**所有非 `--dry-run` 算力提交（涵盖 CLI、TUI 与 MCP）**执行硬上限校验。该配置只从全局配置文件读取，项目 `.bupt.toml`、环境变量和命令行选项都不能放宽：
 
 ```toml
 [agent_guard]
@@ -81,9 +81,9 @@ bupt agent reload
 * `--dry-run` 预览会在结果中返回 `guard` 字段（`allowed` 与 `violations`），提前提示是否超限；
 * 非 `--dry-run` 提交若触发上限，控制器直接拒绝并返回 `GUARD_COST_LIMIT_EXCEEDED`、`GUARD_RUNTIME_LIMIT_EXCEEDED` 或 `GUARD_AUTO_RENEW_FORBIDDEN`，同时记录审计事件。
 
-## 5. 轻量 MCP 模式（`bupt mcp`）
+## 5. MCP 模式（`bupt mcp`）
 
-同一个 `bupt` 二进制内置了零额外依赖的 stdio MCP Server，供 **Cursor、Cherry Studio、Claude Desktop** 等客户端直接对话管理算力，并自动复用控制器鉴权与 `[agent_guard]` 硬护栏：
+`bupt` 内置了 stdio MCP Server，供 **Cursor、Cherry Studio、Claude Desktop** 等客户端直接对话管理算力，复用同一控制器连接、鉴权和 `[agent_guard]` 预算上限：
 
 ```json
 {

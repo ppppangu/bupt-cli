@@ -49,10 +49,12 @@
 ## AI 助手
 
 ### 远程终端看不到扫码图片怎么办？
-让助手执行 `bupt auth poll --agent --output table` 打印等宽字符二维码，在终端直接扫码即可。确认完成看 `stage=complete` 且 `state=authenticated`（详见[让 AI 助手操作 bupt](../advanced/ai-agent.md)）。
+让助手执行 `bupt auth poll --agent --output table` 打印等宽字符二维码，在终端直接扫码；平时轮询可用 `bupt auth poll --agent --wait-change 15s` 减少空轮询。确认完成看 `stage=complete` 且 `state=authenticated`（详见[让 AI 助手操作 bupt](../advanced/ai-agent.md)）。
 
 ### 如何防止助手未经我同意就花积分？
-将[让 AI 助手操作 bupt](../advanced/ai-agent.md#1-把操作约定放进项目说明)中的约定模板写入项目的 `CLAUDE.md` 或 `AGENTS.md`，要求所有创建实例、提交作业与模型调用都先 `--dry-run` 展示日价和时限，经你明确同意后再提交。
+可以叠加两层保护：
+1. 运行 `bupt skill install --claude --codex` 安装官方 Skill / `AGENTS.md` 规范，约定所有计费操作先 `--dry-run` 展示日价和时限，经你确认后再提交；
+2. 在全局 `~/.bupt/config.toml` 配置 `[agent_guard]` 硬上限（`bupt config set agent_guard.max_points_per_day 20`、`agent_guard.max_runtime 4h` 后执行 `bupt agent reload`），由控制器兜底拦截超额请求（详见[让 AI 助手操作 bupt](../advanced/ai-agent.md)）。
 
 ---
 

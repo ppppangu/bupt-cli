@@ -116,7 +116,7 @@ print(reply.choices[0].message.content)
 {% endtab %}
 {% endtabs %}
 
-## 3. 一键生成零依赖示例代码
+## 3. 生成不依赖第三方包的示例代码
 
 如果项目不方便安装 `openai` 包，可以让 `bupt` 直接生成纯 Python 标准库或 `curl` 模板（预览不会发起真实调用）：
 

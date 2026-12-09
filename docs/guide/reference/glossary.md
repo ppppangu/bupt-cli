@@ -21,4 +21,6 @@
 | **dry-run** | 预览模式（`--dry-run`），用于在不实际花钱或提交的前提下校验参数、查询学校实时日价或预览请求体 |
 | **SSH / SFTP** | 远程安全终端与文件传输协议，分别对应 `bupt ssh` 与 `bupt cp` / `sftp` |
 | **SSH 中继** | 校外连接无法直连的校内 GPU 实例时，用作反向隧道跳板的自备 Linux 服务器 |
+| **agent_guard** | 写在全局 `~/.bupt/config.toml` 中的控制器硬预算上限（日价、运行时长、是否允许自动续期），项目配置不可覆盖 |
+| **MCP（`bupt mcp`）** | Model Context Protocol；通过 `bupt mcp` 启动的 stdio 服务，供 Cursor、Cherry Studio、Claude Desktop 等客户端直接调用算力工具 |
 | **WSL2** | Windows 下的原生 Linux 运行环境；Windows 用户在 WSL2 终端内安装和运行 `bupt` |

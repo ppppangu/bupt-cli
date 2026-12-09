@@ -62,7 +62,7 @@ bupt compute usage history          # 查看个人账户流水
 | 情况 | 排查与处理方式 |
 | --- | --- |
 | **模型余额不足**（`MODEL_BALANCE_INSUFFICIENT`） | 运行 `bupt api usage --field balance` 核对模型账户余额，低于 100 点时按上文提交续用申请 |
-| **GPU 配额不足** | 在工作台「裸算力服务器 → 资源与价格 → 我的配额」或运行 `bupt compute quota` 查看上限；需提高额度时到[学校裸算力平台](https://gpuhub.bupt.edu.cn/)的「申请调整额度」提交理由 |
+| **GPU 配额不足** | 在工作台按 `3` 进入「存储与资源 → 我的配额」或运行 `bupt compute quota` 查看上限；需提高额度时到[学校裸算力平台](https://gpuhub.bupt.edu.cn/)的「申请调整额度」提交理由 |
 | **裸算力账户欠额** | 管理员为个人和项目账户设置了透支限额，超限后无法启动新实例或提交新作业。校方尚未统一公布运行中实例超限后的宽限期或自动停机规则，余额紧张时请及时在「我的实例」核对状态并提前释放 |
 
 {% hint style="info" %}
