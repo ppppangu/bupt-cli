@@ -718,18 +718,54 @@ func (w *workspace) instanceContent(p *page) content {
 	lifeRows = append(lifeRows, lifeContent.rows...)
 	if !w.Cached && i.State == "running" && run != nil {
 		rCopy := *run
-		lifeRows = append(lifeRows, link("renew-lease", "延长时长", "向平台申请延期", cmdline("compute", "lease", "renew", rCopy.ID, "--duration", "2h"), func() {
+		iCopy := i
+		lifeRows = append(lifeRows, link("renew-lease", "延长时长", "延长运行截止时间（必要时同步向平台申请延期）", cmdline("compute", "lease", "renew", rCopy.ID, "--duration", "2h", "--extend-deadline"), func() {
 			w.pickRuntimeDuration("选择延长时长", "2h", func(dur string) {
-				if strings.TrimSpace(dur) == "" {
+				dur = strings.TrimSpace(dur)
+				if dur == "" {
 					return
+				}
+				d, err := time.ParseDuration(dur)
+				if err != nil || d < time.Second {
+					w.notice = "时长格式如 30m、2h"
+					return
+				}
+				if !iCopy.ExpiresAt.IsZero() && !rCopy.Deadline.IsZero() {
+					newLocal := rCopy.Deadline.Add(d)
+					if !newLocal.After(iCopy.ExpiresAt) {
+						until := newLocal.UTC().Format(time.RFC3339)
+						w.review(change{
+							title:       "延长托管时长",
+							submitLabel: "确认延长时长",
+							method:      "lease.set",
+							params:      map[string]any{"target": rCopy.ID, "until": until, "revision": rCopy.PolicyRevision},
+							args:        []string{"compute", "lease", "set", rCopy.ID, "--until", until},
+							facts: []string{
+								fmt.Sprintf("%s · %s", iCopy.Name, rCopy.ID),
+								fmt.Sprintf("托管截止  %s → %s（+%s）", moment(rCopy.Deadline), moment(newLocal), dur),
+								fmt.Sprintf("平台到期 %s 已覆盖该时段，无需额外审批，立即生效。", moment(iCopy.ExpiresAt)),
+							},
+						})
+						return
+					}
+				}
+				facts := []string{fmt.Sprintf("%s · %s", iCopy.Name, rCopy.ID)}
+				if !iCopy.ExpiresAt.IsZero() {
+					newExp := iCopy.ExpiresAt.Add(d)
+					facts = append(facts,
+						fmt.Sprintf("当前平台到期 %s · 托管截止 %s", moment(iCopy.ExpiresAt), moment(rCopy.Deadline)),
+						fmt.Sprintf("延长 +%s 至约 %s（同步调高本机托管截止时间）", dur, moment(newExp)),
+					)
+				} else {
+					facts = append(facts, "申请延长 "+dur+"（同步调高本机托管截止时间）")
 				}
 				w.review(change{
 					title:       "延长时长",
 					submitLabel: "提交延期申请",
 					method:      "lease.renew",
-					params:      map[string]any{"target": rCopy.ID, "duration": dur},
-					args:        []string{"compute", "lease", "renew", rCopy.ID, "--duration", dur},
-					facts:       []string{i.Name + " · " + rCopy.ID, "申请延长 " + dur},
+					params:      map[string]any{"target": rCopy.ID, "duration": dur, "extend_deadline": true},
+					args:        []string{"compute", "lease", "renew", rCopy.ID, "--duration", dur, "--extend-deadline"},
+					facts:       facts,
 					task:        true,
 				})
 			})

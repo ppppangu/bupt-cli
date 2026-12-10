@@ -66,8 +66,8 @@ bupt compute lease set lab --until 2026-12-09T02:00:00+08:00
 # 修改本轮到期或作业结束后的清理策略
 bupt compute lease set lab --cleanup none
 
-# 向学校提交续期申请（需学校审批）
-bupt compute lease renew lab --duration 2h --reason "finish current training"
+# 向学校提交续期申请（加 --extend-deadline 可同步调高本机托管截止时间，需学校审批）
+bupt compute lease renew lab --duration 2h --extend-deadline --reason "finish current training"
 
 # 也可以按作业 ID 更新上限
 bupt compute job update JOB_ID --max-runtime 6h

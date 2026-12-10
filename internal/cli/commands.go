@@ -348,6 +348,7 @@ func (a *app) leaseCommands() *cobra.Command {
 	renew := a.simpleRPC("renew INSTANCE", "Submit and track a normal-user renewal request", "lease.renew", 1, 1, targetParams)
 	renew.Flags().String("duration", "", "Requested additional duration")
 	renew.Flags().String("reason", "", "Reason sent to the platform approver")
+	renew.Flags().Bool("extend-deadline", false, "Also extend the local managed run deadline to cover the renewed platform expiry")
 	end := &cobra.Command{Use: "end INSTANCE", Short: "按指定策略结束托管周期", Args: exactArgs(1)}
 	end.Flags().String("cleanup", "", "none、stop、release 或 delete")
 	addTaskFlags(end)

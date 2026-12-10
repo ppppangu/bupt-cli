@@ -191,3 +191,60 @@ func TestAgentGuardBlocksRestoreAndBackgroundRenew(t *testing.T) {
 		t.Fatalf("expected guard_blocked with zero submitted renewals, got state=%q requests=%d", updated.RenewalState, len(p.requests))
 	}
 }
+
+func TestLeaseRenewExtendDeadlineAndGuard(t *testing.T) {
+	c, p, _ := lifecycleController(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	inst := domain.Instance{
+		ID: "25", Name: "arm-box", OwnerID: "7", UserID: "7", GroupID: "0", SpecID: "9",
+		State: "running", Reserved: true, ExpiresAt: now.Add(15 * time.Minute),
+	}
+	p.snap.Instances = []domain.Instance{inst}
+	run := domain.Run{
+		ID: uuid.NewString(), Profile: "test", Name: inst.Name, InstanceID: inst.ID,
+		Kind: "session", Phase: "active", State: "ready", CreatedAt: now, UpdatedAt: now,
+		Deadline: now.Add(15 * time.Minute), Policy: domain.RunPolicy{MaxRuntime: "15m", Cleanup: "release", StopGrace: "60s"}, PolicyRevision: 1,
+	}
+	if err := c.Store.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	rpc := domain.RPCRequest{Profile: "test", Method: "lease.renew"}
+
+	// Without extend_deadline, exceeding managed run deadline still returns LIMIT_EXCEEDED.
+	if _, err := c.Handle(context.Background(), rpc, lifecycleParams(map[string]any{
+		"target": run.ID, "duration": "2h",
+	})); managedCode(err) != "LIMIT_EXCEEDED" {
+		t.Fatalf("expected LIMIT_EXCEEDED without extend_deadline, got %v", err)
+	}
+
+	// With global agent_guard max_runtime=1h, extend_deadline=true is still blocked by guard.
+	cfg := c.Configuration()
+	cfg.AgentGuard = domain.AgentGuard{MaxRuntime: "1h"}
+	if _, err := c.Handle(context.Background(), rpc, lifecycleParams(map[string]any{
+		"target": run.ID, "duration": "2h", "extend_deadline": true,
+	})); managedCode(err) != "GUARD_RUNTIME_LIMIT_EXCEEDED" {
+		t.Fatalf("expected GUARD_RUNTIME_LIMIT_EXCEEDED, got %v", err)
+	}
+	if len(p.requests) != 0 {
+		t.Fatalf("guard-blocked renewal must not submit platform task, got %d", len(p.requests))
+	}
+
+	// Clear guard: extend_deadline=true submits platform renewal AND updates local deadline.
+	cfg.AgentGuard = domain.AgentGuard{}
+	if _, err := c.Handle(context.Background(), rpc, lifecycleParams(map[string]any{
+		"target": run.ID, "duration": "2h", "extend_deadline": true,
+	})); err != nil {
+		t.Fatalf("expected extend_deadline renewal to succeed, got %v", err)
+	}
+	updated, err := c.Store.GetRun(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDeadline := inst.ExpiresAt.Add(2 * time.Hour)
+	if !updated.Deadline.Equal(wantDeadline) {
+		t.Fatalf("expected updated deadline %s, got %s", wantDeadline, updated.Deadline)
+	}
+	if p.count("CreateUserOpRequestTask") != 1 {
+		t.Fatalf("expected 1 platform renewal task, got %d", p.count("CreateUserOpRequestTask"))
+	}
+}

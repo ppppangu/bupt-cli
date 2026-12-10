@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"bupt.local/cli/internal/domain"
 	"bupt.local/cli/internal/feedback"
@@ -263,5 +264,50 @@ func TestConnectHubTmuxVSCodeMultiNodeAndCached(t *testing.T) {
 	click(t, w, "connect-hub")
 	if _, ok := objectRow(t, w, "action/ssh"); ok {
 		t.Fatal("cached connect-hub must not expose live SSH action")
+	}
+}
+
+func TestExtendLeaseUsesLocalSetOrRenewWithExtendDeadline(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// Case A: Platform expiry already covers +1h -> uses lease.set directly.
+	var seenMethod string
+	var seenParams map[string]any
+	instA := domain.Instance{ID: "101", Name: "arm-a", State: "running", Reserved: true, Managed: true, ExpiresAt: now.Add(3 * time.Hour)}
+	runA := domain.Run{ID: "run-a", InstanceID: "101", State: "ready", Phase: "active", CreatedAt: now, Deadline: now.Add(30 * time.Minute), PolicyRevision: 1}
+	wA := fixtureWorkspace(t, &fixtureBackend{reply: func(_ context.Context, method string, p map[string]any) (any, error) {
+		if method == "lease.set" || method == "lease.renew" {
+			seenMethod, seenParams = method, p
+			return map[string]any{"dry_run": true}, nil
+		}
+		return domain.StatusReport{Source: "live", Instances: []domain.Instance{instA}, Runs: []domain.Run{runA}}, nil
+	}})
+	wA.report = domain.StatusReport{Source: "live", Instances: []domain.Instance{instA}, Runs: []domain.Run{runA}}
+	wA.instancePage("101")
+	click(t, wA, "renew-lease")
+	click(t, wA, "1h")
+	waitFor(t, wA, func() bool { return seenMethod != "" })
+	if seenMethod != "lease.set" {
+		t.Fatalf("expected local lease.set when platform expiry covers extension, got %s %+v", seenMethod, seenParams)
+	}
+
+	// Case B: Platform expiry equals deadline -> uses lease.renew with extend_deadline=true.
+	seenMethod, seenParams = "", nil
+	instB := domain.Instance{ID: "102", Name: "arm-b", State: "running", Reserved: true, Managed: true, ExpiresAt: now.Add(15 * time.Minute)}
+	runB := domain.Run{ID: "run-b", InstanceID: "102", State: "ready", Phase: "active", CreatedAt: now, Deadline: now.Add(15 * time.Minute), PolicyRevision: 1}
+	wB := fixtureWorkspace(t, &fixtureBackend{reply: func(_ context.Context, method string, p map[string]any) (any, error) {
+		if method == "lease.set" || method == "lease.renew" {
+			seenMethod, seenParams = method, p
+			return map[string]any{"dry_run": true}, nil
+		}
+		return domain.StatusReport{Source: "live", Instances: []domain.Instance{instB}, Runs: []domain.Run{runB}}, nil
+	}})
+	wB.report = domain.StatusReport{Source: "live", Instances: []domain.Instance{instB}, Runs: []domain.Run{runB}}
+	wB.instancePage("102")
+	click(t, wB, "renew-lease")
+	click(t, wB, "2h")
+	waitFor(t, wB, func() bool { return seenMethod != "" })
+	if seenMethod != "lease.renew" || seenParams["extend_deadline"] != true || seenParams["duration"] != "2h" {
+		t.Fatalf("expected lease.renew with extend_deadline=true, got %s %+v", seenMethod, seenParams)
 	}
 }

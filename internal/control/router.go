@@ -373,11 +373,14 @@ func (c *Controller) Handle(ctx context.Context, r domain.RPCRequest, p Params) 
 	case "lease.renew":
 		d, e := time.ParseDuration(p.String("duration"))
 		if e != nil || d < time.Second {
-			return nil, domain.E("INVALID_DURATION", "supply a positive --duration")
+			return nil, domain.E("INVALID_DURATION", "请提供大于 0 的延长时长，例如 1h 或 2h")
 		}
 		run, e := c.GetRun(profile, p.String("target"))
 		if e != nil {
 			return nil, e
+		}
+		if managedRunTerminal(run.State) {
+			return nil, domain.E("RUN_ENDED", "该托管周期已结束，无法继续延长")
 		}
 		s, e := c.snapshot(ctx, profile)
 		if e != nil {
@@ -388,17 +391,36 @@ func (c *Controller) Handle(ctx context.Context, r domain.RPCRequest, p Params) 
 			return nil, e
 		}
 		if i.ExpiresAt.IsZero() {
-			return nil, domain.E("EXPIRY_UNKNOWN", "platform expiry is not known")
+			return nil, domain.E("EXPIRY_UNKNOWN", "暂未获取到平台到期时间，请先刷新实例状态")
 		}
-		if i.ExpiresAt.Add(d).After(run.Deadline) {
-			return nil, domain.E("LIMIT_EXCEEDED", "renewal would exceed the managed run deadline; update the lease explicitly")
-		}
-		if err := c.checkGuardRenew(profile, run, i.ExpiresAt.Add(d), d); err != nil {
+		newExpiry := i.ExpiresAt.Add(d)
+		if err := c.checkGuardRenew(profile, run, newExpiry, d); err != nil {
 			return nil, err
+		}
+		needsDeadlineUpdate := newExpiry.After(run.Deadline)
+		if needsDeadlineUpdate {
+			if !p.Bool("extend_deadline") {
+				return nil, domain.E("LIMIT_EXCEEDED", fmt.Sprintf("续期后的平台到期时间（%s）会超过当前托管截止时间（%s）；请先调高托管时长，或使用 --extend-deadline 同步延长", newExpiry.Local().Format("01-02 15:04"), run.Deadline.Local().Format("01-02 15:04")))
+			}
+			if err := c.checkGuardPolicyUpdate(profile, run, newExpiry, run.Policy, false); err != nil {
+				return nil, err
+			}
 		}
 		p.Set("seconds", int64(d/time.Second))
 		p.Set("target", string(run.InstanceID))
-		return c.Operation(ctx, profile, "renew", p)
+		res, err := c.Operation(ctx, profile, "renew", p)
+		if err != nil {
+			return res, err
+		}
+		if needsDeadlineUpdate {
+			up := Params{}
+			up.Set("target", run.ID)
+			up.Set("until", newExpiry.UTC().Format(time.RFC3339))
+			if _, upErr := c.UpdateRunPolicy(ctx, profile, up); upErr != nil {
+				return res, upErr
+			}
+		}
+		return res, nil
 	case "job.run":
 		return c.RunJob(ctx, profile, p)
 	case "run.list", "job.list":

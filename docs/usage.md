@@ -205,7 +205,7 @@ bupt compute job cancel JOB_ID              # 主动取消并按策略清理
 bupt compute lease status lab --json
 bupt compute lease set lab --max-runtime 6h         # 把总上限改为从本周期开始算 6 小时（不是再加 6 小时）
 bupt compute lease set lab --cleanup stop           # 调整到期清理策略（release / stop / none）
-bupt compute lease renew lab --duration 2h --reason "finish training"
+bupt compute lease renew lab --duration 2h --extend-deadline --reason "finish training"
 bupt compute lease end lab --cleanup release        # 主动温和结束周期并释放算力
 ```
 

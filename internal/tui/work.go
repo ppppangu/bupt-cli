@@ -375,7 +375,7 @@ func (w *workspace) leasePage(r domain.Run) {
 				if e != nil || d < time.Second {
 					return fmt.Errorf("请输入至少 1 秒的时长")
 				}
-				w.review(change{title: "申请续期", method: "lease.renew", params: map[string]any{"target": r.ID, "duration": s}, args: []string{"compute", "lease", "renew", r.ID, "--duration", s}, facts: []string{current.Name + " · " + r.ID, "增加 " + s + " · 等待学校审批"}, task: true})
+				w.review(change{title: "申请续期", submitLabel: "提交延期申请", method: "lease.renew", params: map[string]any{"target": r.ID, "duration": s, "extend_deadline": true}, args: []string{"compute", "lease", "renew", r.ID, "--duration", s, "--extend-deadline"}, facts: []string{current.Name + " · " + r.ID, "增加 " + s + " · 同步调高托管截止并等待学校审批"}, task: true})
 				return nil
 			})
 		}))
