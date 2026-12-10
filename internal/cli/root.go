@@ -69,6 +69,10 @@ func (e *ExitError) Error() string {
 	return fmt.Sprintf("remote command exited with status %d", e.Code)
 }
 
+func (e *ExitError) RemoteExitStatus() int {
+	return e.Code
+}
+
 type app struct {
 	options                                                                 Options
 	root                                                                    *cobra.Command

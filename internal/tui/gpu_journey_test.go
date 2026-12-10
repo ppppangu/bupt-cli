@@ -403,7 +403,7 @@ func TestRunProgressUsesTheMatchingNodeRouteAndExistingBound(t *testing.T) {
 	settle := func() { waitFor(t, w, func() bool { return !w.current().loading }); _ = w.view(w.current()) }
 	settle()
 	row, ok := objectRow(t, w, "ssh/7")
-	if !ok || row.title != "准备 SSH" || row.forward {
+	if !ok || row.title != "准备并连接 SSH" || row.forward {
 		t.Fatal(row)
 	}
 	if _, ok := objectRow(t, w, "ssh/8"); ok {

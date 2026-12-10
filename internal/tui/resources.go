@@ -389,6 +389,17 @@ func dailyRate(data map[string]any) string {
 	return raw
 }
 
+func formatDailyRate(rate string) string {
+	rate = strings.TrimSpace(rate)
+	if rate == "" {
+		return ""
+	}
+	if n, err := strconv.ParseFloat(rate, 64); err == nil && n == 0 {
+		return rate + " 积分/天（平台免费）"
+	}
+	return rate + " 积分/天"
+}
+
 // All readers of one resource selection share its read-only quote, including
 // the confirmation screen. The response is immutable once ready is closed.
 type instanceQuote struct {
@@ -401,7 +412,7 @@ func (q *instanceQuote) label() string {
 	select {
 	case <-q.ready:
 		if q.rate != "" {
-			return "学校估价  " + q.rate + " 积分/天"
+			return "学校估价  " + formatDailyRate(q.rate)
 		}
 		return "学校估价暂不可用，实际费用以学校账单为准。"
 	default:
@@ -453,8 +464,8 @@ func (w *workspace) estimate(d *draft) {
 		for _, k := range orderedKeys(data) {
 			name, val := k, value(data[k])
 			if k == "points_per_day" {
-				name = "积分 / 天"
-				val = dailyRate(data)
+				name = "日价"
+				val = formatDailyRate(dailyRate(data))
 				if val == "" {
 					val = "待学校确认"
 				}

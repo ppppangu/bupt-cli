@@ -66,7 +66,7 @@ func (a *app) sshCommand() *cobra.Command {
 			if cmd.Context().Err() != nil {
 				return cmd.Context().Err()
 			}
-			fmt.Fprintln(a.options.Err, "SSH disconnected; reconnecting the existing tmux session in 3s...")
+			fmt.Fprintln(a.options.Err, "SSH 连接已断开，3 秒后自动重连 tmux 会话（按 Ctrl+C 取消）…")
 			select {
 			case <-cmd.Context().Done():
 				return cmd.Context().Err()
@@ -139,9 +139,43 @@ func (a *app) session(cmd *cobra.Command, target string, command []string, force
 	}
 	pty := forcePTY || (!a.nonInteractive && !noPTY && isTerminal(a.options.In) && isTerminal(a.options.Out))
 	opts := connect.SessionOptions{Command: command, PTY: pty, Term: "xterm-256color", Rows: 24, Cols: 80}
-	if len(command) == 0 && a.humanOutput() {
-		a.humanHint("正在连接实例 " + scalar(target) + "…")
-		opts.OnConnected = func() { a.humanHint("SSH 认证成功") }
+	if (len(command) == 0 || persistent != "") && pty && a.humanOutput() {
+		display := cmdMeta(cmd, "display_name")
+		if display == "" {
+			display = scalar(target)
+		}
+		connecting := "正在连接 " + display + "…"
+		if persistent != "" {
+			connecting = fmt.Sprintf("正在连接 %s（tmux 会话 %s）…", display, scalar(persistent))
+		}
+		a.humanHint(connecting)
+		fromTUI := cmd.Annotations["terminal_action"] == "true"
+		var details []string
+		for _, k := range []string{"node_name", "route_kind", "spec"} {
+			if v := cmdMeta(cmd, k); v != "" {
+				details = append(details, v)
+			}
+		}
+		connected := "SSH 认证成功 · 已连接到 " + display
+		if len(details) > 0 {
+			connected += "（" + strings.Join(details, " · ") + "）"
+		}
+		if mounts := cmdMeta(cmd, "mounts"); mounts != "" {
+			connected += " · 挂载：" + mounts
+		}
+		var tip string
+		switch {
+		case persistent != "":
+			tip = fmt.Sprintf("提示：tmux 会话「%s」已开启，按 Ctrl+B 再按 D 挂起，exit 结束（退出不会停机，算力仍继续计费）", scalar(persistent))
+		case fromTUI:
+			tip = "提示：输入 exit 或 Ctrl+D 返回工作台（退出不会停机，算力仍继续计费）"
+		default:
+			tip = "提示：输入 exit 或 Ctrl+D 退出终端（退出不会停机，需 release 归还算力才停止计费）"
+		}
+		opts.OnConnected = func() {
+			a.humanHint(connected)
+			a.humanHint(tip)
+		}
 	}
 	resizes := make(chan connect.WindowSize, 1)
 	signals := make(chan string, 4)
@@ -230,6 +264,12 @@ func (a *app) session(cmd *cobra.Command, target string, command []string, force
 	return nil
 }
 func isTerminal(v any) bool { f, ok := v.(*os.File); return ok && term.IsTerminal(int(f.Fd())) }
+func cmdMeta(cmd *cobra.Command, key string) string {
+	if cmd == nil || cmd.Annotations == nil {
+		return ""
+	}
+	return cmd.Annotations["meta_"+key]
+}
 func (a *app) proxyCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "proxy INSTANCE", Short: "Expose a byte-clean stream for OpenSSH ProxyCommand", Args: exactArgs(1)}
 	cmd.Flags().String("node", "", "Node selector for a multi-node instance")
@@ -276,6 +316,14 @@ func (a *app) consoleCommand() *cobra.Command {
 		p["cols"] = 80
 		p["rows"] = 24
 		if f, ok := a.options.In.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+			if a.humanOutput() {
+				display := cmdMeta(cmd, "display_name")
+				if display == "" {
+					display = scalar(args[0])
+				}
+				a.humanHint("正在打开 " + display + " 的学校终端（平台 WebSocket，校外免中继）…")
+				a.humanHint("提示：输入 exit 或按 Ctrl+C 退出（退出不会停机，算力仍继续计费）")
+			}
 			c, r, e := term.GetSize(int(f.Fd()))
 			if e == nil {
 				p["cols"] = c
@@ -329,6 +377,14 @@ func (a *app) forwardCommand() *cobra.Command {
 		defer listener.Close()
 		if e = a.emit(map[string]any{"target": args[0], "listen": listener.Addr().String(), "remote_host": remote, "remote_port": port}); e != nil {
 			return e
+		}
+		if a.humanOutput() {
+			display := cmdMeta(cmd, "display_name")
+			if display == "" {
+				display = scalar(args[0])
+			}
+			a.humanHint(fmt.Sprintf("已建立端口转发：%s:%d → http://%s", display, port, listener.Addr().String()))
+			a.humanHint("请在本机浏览器打开 http://" + listener.Addr().String() + "，按 Ctrl+C 停止转发并返回（不会关闭服务器）")
 		}
 		ctx, cancel := a.transferContext(cmd)
 		defer cancel()

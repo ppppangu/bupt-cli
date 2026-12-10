@@ -251,7 +251,7 @@ func (w *workspace) instances() content {
 			}
 		}
 		if rate := dailyRate(i.Meta); rate != "" {
-			r.preview = append(r.preview, "日价 "+rate+" 积分/天")
+			r.preview = append(r.preview, "日价 "+formatDailyRate(rate))
 		}
 		if !i.ExpiresAt.IsZero() {
 			r.preview = append(r.preview, "平台预留到期 "+moment(i.ExpiresAt))
@@ -605,7 +605,7 @@ func (w *workspace) instanceContent(p *page) content {
 		}
 	}
 	if rate := dailyRate(i.Meta); rate != "" {
-		specParts = append(specParts, rate+" 积分/天")
+		specParts = append(specParts, formatDailyRate(rate))
 	}
 	if i.State == "running" || i.Reserved {
 		if timing, next := instanceTiming(i.ExpiresAt, run, time.Now()); timing != "" && timing != "平台到期待确认" {
@@ -629,16 +629,25 @@ func (w *workspace) instanceContent(p *page) content {
 				sshList[0] = withHotkey(sshList[0], 's')
 			}
 			connectRows = append(connectRows, sshList...)
+			if i.State == "running" {
+				hub := withHotkey(navLink("connect-hub", "更多连接方式", "tmux 防断线 · VS Code Remote-SSH · 学校终端 · SFTP", cmdline("ssh", string(id)), func() {
+					w.connectHubPage(i)
+				}), 'c')
+				hub.verb = "连接方式"
+				connectRows = append(connectRows, hub)
+			}
 			ideHotkeyUsed := false
 			for _, n := range i.Nodes {
-				if i.State != "running" || n.State == "stopped" || !readyRoute(w.report.Routes, i.ID, n.ID) {
+				node := n
+				if i.State != "running" || node.State == "stopped" || !readyRoute(w.report.Routes, i.ID, node.ID) {
 					continue
 				}
-				for _, svc := range n.Services {
+				for _, svc := range node.Services {
 					if svc.Healthy && svc.InnerPort > 0 && svc.InnerPort <= 65535 && slices.Contains([]string{"jupyter", "jupyterhub", "code-server", "vscode", "webide"}, strings.ToLower(svc.Name)) {
-						args := []string{"forward", "--node", string(n.ID), "--", string(i.ID), strconv.Itoa(svc.InnerPort)}
-						fwd := link("ide/"+string(n.ID)+"/"+string(svc.ID), "转发 "+svc.Name+" 到本机", n.Name+" · 在浏览器打开终端显示的本机地址", cmdline(args...), func() {
-							w.foreground(TerminalAction{Name: "forward", Args: []string{string(i.ID), strconv.Itoa(svc.InnerPort)}, Options: map[string]string{"node": string(n.ID)}})
+						args := []string{"forward", "--node", string(node.ID), "--", string(i.ID), strconv.Itoa(svc.InnerPort)}
+						portStr := strconv.Itoa(svc.InnerPort)
+						fwd := link("ide/"+string(node.ID)+"/"+string(svc.ID), "转发 "+svc.Name+" 到本机", node.Name+" · 在浏览器打开终端显示的本机地址", cmdline(args...), func() {
+							w.foreground(TerminalAction{Name: "forward", Args: []string{string(i.ID), portStr}, Options: map[string]string{"node": string(node.ID)}, Meta: w.sshActionMeta(i, node)})
 						})
 						fwd.verb = "转发"
 						if !ideHotkeyUsed {
@@ -651,9 +660,10 @@ func (w *workspace) instanceContent(p *page) content {
 			}
 			if sshState == "ready" {
 				if !ideHotkeyUsed && len(i.Nodes) == 1 && i.Nodes[0].ID != "" {
-					nodeID := string(i.Nodes[0].ID)
+					node := i.Nodes[0]
+					nodeID := string(node.ID)
 					fwd := withHotkey(link("forward", "端口转发", "映射端口到本机（如 8888 / 6006）", cmdline("forward", "--node", nodeID, "--", string(id), "PORT"), func() {
-						w.promptPortForward(string(id), nodeID)
+						w.promptPortForward(i, node)
 					}), 'f')
 					fwd.verb = "转发"
 					connectRows = append(connectRows, fwd)
@@ -694,6 +704,11 @@ func (w *workspace) instanceContent(p *page) content {
 				}))
 			}
 		}
+	}
+	if w.Cached && i.State == "running" {
+		connectRows = append(connectRows, navLink("connect-hub", "连接命令参考", "查看 SSH / tmux / VS Code 等效命令（离线只读）", cmdline("ssh", w.instanceName(i)), func() {
+			w.connectHubPage(i)
+		}))
 	}
 	if run != nil {
 		workRows = append(workRows, navLink("progress", "当前运行进度", label(run.State), cmdline("status", run.ID), func() { w.runPage(run.ID) }))
@@ -785,6 +800,11 @@ func (w *workspace) instanceContent(p *page) content {
 	if !i.ExpiresAt.IsZero() {
 		infoRows = append(infoRows, info("平台预留到期", moment(i.ExpiresAt)))
 	}
+	if w.Cached && i.State == "running" {
+		connectRows = append(connectRows, navLink("connect-hub", "连接命令参考", "查看 SSH / tmux / VS Code 等效命令（离线只读）", cmdline("ssh", w.instanceName(i)), func() {
+			w.connectHubPage(i)
+		}))
+	}
 	if run != nil {
 		infoRows = append(infoRows, info("托管期限", moment(run.CreatedAt)+" 起 · "+runDeadline(*run)))
 	}
@@ -850,25 +870,6 @@ func (w *workspace) addSSH(v *content, i domain.Instance, n domain.Node) {
 		v.rows = append(v.rows, w.sshRow(i.ID, n, readyRoute(w.report.Routes, i.ID, n.ID)))
 	}
 }
-func (w *workspace) sshRow(id domain.ID, n domain.Node, ready bool) row {
-	args := []string{"ssh", string(id), "--node", string(n.ID)}
-	action := TerminalAction{Name: "ssh", Args: []string{string(id)}, Options: map[string]string{"node": string(n.ID)}}
-	name, detail := "连接 SSH", n.Name
-	if !ready {
-		args = []string{"compute", "instance", "prepare-ssh", string(id), "--node", string(n.ID)}
-		action.Name = "compute instance prepare-ssh"
-		name, detail = "准备 SSH", n.Name+" · 核对后安装并验证公钥"
-	}
-	r := link("ssh/"+string(n.ID), name, detail, cmdline(args...), func() {
-		if ready {
-			w.foreground(action)
-		} else {
-			w.terminalReview(name, detail, args, action)
-		}
-	})
-	r.verb = name
-	return r
-}
 func (w *workspace) node(instanceID, nodeID domain.ID) (domain.Instance, domain.Node, bool) {
 	i, ok := w.instance(instanceID)
 	if ok {
@@ -903,21 +904,28 @@ func instanceStoragePaths(i domain.Instance) []string {
 	return paths
 }
 
-func (w *workspace) promptPortForward(instanceID, nodeID string) {
+func (w *workspace) promptPortForward(i domain.Instance, n domain.Node) {
 	if w.Cached {
 		w.notice = "当前为缓存浏览模式"
 		return
 	}
+	instanceID := string(i.ID)
+	nodeID := string(n.ID)
 	w.edit("服务器端口号（如 8888 或 6006）", "", func(raw string) error {
 		portStr := strings.TrimSpace(raw)
 		port, err := strconv.Atoi(portStr)
 		if err != nil || port < 1 || port > 65535 {
 			return fmt.Errorf("请输入 1 至 65535 的端口号")
 		}
+		opts := map[string]string{}
+		if nodeID != "" {
+			opts["node"] = nodeID
+		}
 		w.foreground(TerminalAction{
 			Name:    "forward",
 			Args:    []string{instanceID, portStr},
-			Options: map[string]string{"node": nodeID},
+			Options: opts,
+			Meta:    w.sshActionMeta(i, n),
 		})
 		return nil
 	})
@@ -997,23 +1005,7 @@ func (w *workspace) nodePage(i domain.Instance, n domain.Node) {
 	})
 }
 func (w *workspace) nodeConnections(instanceID, nodeID domain.ID) {
-	target, node := string(instanceID), "--node="+string(nodeID)
-	w.local("连接与终端", cmdline("ssh", target, node), func() content {
-		current, n, ok := w.node(instanceID, nodeID)
-		if !ok || current.State != "running" || n.State == "stopped" || w.Cached {
-			return content{empty: "此节点当前未运行。"}
-		}
-		c := content{}
-		w.addSSH(&c, current, n)
-		c.rows = append(c.rows,
-			w.contextAction("SSH 会话选项", "选择 tmux 会话或设置断线重连", []string{"ssh"}, node, target),
-			w.contextAction("运行远端命令", "按参数输入要执行的程序", []string{"exec"}, node, target),
-			w.contextAction("学校终端", "通过算力平台进入此节点", []string{"console"}, node, target),
-			w.contextAction("本地端口转发", "选择节点上需要访问的端口", []string{"forward"}, node, target),
-			w.contextAction("打开 SFTP", "在此节点上传或下载文件", []string{"sftp"}, node, target),
-		)
-		return c
-	})
+	w.connectHubForNode(instanceID, nodeID)
 }
 
 func (w *workspace) loginMethods() {

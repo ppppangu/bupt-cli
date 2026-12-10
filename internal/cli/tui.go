@@ -84,11 +84,23 @@ func (a *app) openTUI(cmd *cobra.Command, cached bool, area string) error {
 		return local.applyPresetForm(ctx, method, values, dryRun)
 	}
 	var startWorkspace func(context.Context, string) error
+	var localAction func(context.Context, string, map[string]any) (json.RawMessage, error)
 	if hook := a.options.Hooks.Local; hook != nil {
 		startWorkspace = func(ctx context.Context, action string) error {
 			_, err := hook(ctx, session.Load(), "workspace.start", map[string]any{"action": action}, nil, io.Discard, io.Discard)
 			return err
 		}
+		localAction = func(ctx context.Context, method string, params map[string]any) (json.RawMessage, error) {
+			res, err := hook(ctx, session.Load(), method, params, nil, io.Discard, io.Discard)
+			if err != nil {
+				return nil, err
+			}
+			raw, err := json.Marshal(res)
+			if err != nil {
+				return nil, err
+			}
+			return raw, nil
+		}
 	}
-	return tui.Run(ctx, tui.Options{StartWorkspace: startWorkspace, ReloadPresets: reloadPresets, PresetAction: presetAction, InitialArea: area, Version: a.options.Version, Config: a.cfg, Backend: b, Foreground: foreground, Cached: cached, NoColor: a.noColor || strings.TrimSpace(os.Getenv("NO_COLOR")) != "", Timeout: a.timeout})
+	return tui.Run(ctx, tui.Options{StartWorkspace: startWorkspace, LocalAction: localAction, ReloadPresets: reloadPresets, PresetAction: presetAction, InitialArea: area, Version: a.options.Version, Config: a.cfg, Backend: b, Foreground: foreground, Cached: cached, NoColor: a.noColor || strings.TrimSpace(os.Getenv("NO_COLOR")) != "", Timeout: a.timeout})
 }

@@ -26,6 +26,7 @@ type Backend interface {
 }
 type Options struct {
 	StartWorkspace  func(context.Context, string) error
+	LocalAction     func(context.Context, string, map[string]any) (json.RawMessage, error)
 	ReloadPresets   func() (*config.Config, error)
 	PresetAction    func(context.Context, string, map[string]any, bool) (json.RawMessage, error)
 	InitialArea     string
@@ -614,11 +615,38 @@ func (w *workspace) foreground(action TerminalAction) bool {
 		w.startInputEvents()
 	}
 	if err != nil {
+		var exitErr remoteExiter
+		if errors.As(err, &exitErr) {
+			code := exitErr.RemoteExitStatus()
+			if action.Name == "ssh" && action.Options["session"] != "" && code == 127 {
+				origin.incident = feedback.Incident{}
+				w.notice = ""
+				w.screen.Sync()
+				w.tmuxMissingPage(action)
+				return false
+			}
+			if action.Name == "ssh" && len(action.Args) <= 1 {
+				origin.incident = feedback.Incident{}
+				w.notice = sshReturnNotice(action)
+				w.screen.Sync()
+				w.refreshStatus(false)
+				return true
+			}
+		}
+		if errors.Is(err, context.Canceled) && (action.Name == "forward" || action.Name == "console" || action.Name == "ssh") {
+			origin.incident = feedback.Incident{}
+			w.notice = sshReturnNotice(action)
+			w.screen.Sync()
+			w.refreshStatus(false)
+			return true
+		}
 		w.notice = err.Error()
 		if !errors.Is(err, context.Canceled) {
 			issue := feedback.FromError(action.Name, err)
-			if action.Name == "ssh" && errorCode(err) != "" {
+			if (action.Name == "ssh" || action.Name == "console") && errorCode(err) != "" {
 				w.notice = ""
+				w.screen.Sync()
+				w.refreshStatus(false)
 				w.sshFailure(action, issue)
 				return false
 			}
@@ -626,7 +654,7 @@ func (w *workspace) foreground(action TerminalAction) bool {
 		}
 	} else {
 		origin.incident = feedback.Incident{}
-		w.notice = "操作已完成"
+		w.notice = sshReturnNotice(action)
 		if action.Name == "compute storage push" {
 			w.invalidateStorage()
 		}

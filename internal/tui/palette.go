@@ -91,6 +91,11 @@ func (w *workspace) buildPaletteEntries() []paletteEntry {
 				add("inst-ssh/"+string(i.ID), "连接", "SSH · "+name, sshAct.detail,
 					"ssh connect 终端 连接 "+i.Name+" "+string(i.ID), sshAct.command, sshAct.open)
 			}
+			if i.State == "running" {
+				add("inst-hub/"+string(i.ID), "连接", "VS Code / tmux / 学校终端 · "+name,
+					"更多连接方式与远程开发配置", "vscode remote-ssh ssh-config tmux console 终端 "+i.Name+" "+string(i.ID),
+					cmdline("ssh-config", "install", name), func() { w.resetTabToRoot(tabCompute); w.connectHubPage(i) })
+			}
 			for _, n := range i.Nodes {
 				if i.State != "running" || n.State == "stopped" || !readyRoute(w.report.Routes, i.ID, n.ID) {
 					continue

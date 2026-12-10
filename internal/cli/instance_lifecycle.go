@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -16,6 +17,17 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 )
+
+func formatCLIRate(rate string) string {
+	rate = strings.TrimSpace(scalar(rate))
+	if rate == "" {
+		return "待确认"
+	}
+	if n, err := strconv.ParseFloat(rate, 64); err == nil && n == 0 {
+		return rate + " 积分/天（平台免费）"
+	}
+	return rate + " 积分/天"
+}
 
 func waitSelected(cmd *cobra.Command) bool {
 	value, _ := cmd.Flags().GetBool("wait")
@@ -42,7 +54,7 @@ func (a *app) authorizeRestore(cmd *cobra.Command, p map[string]any) error {
 			v := preview.Guard.Violations[0]
 			return domain.E(v.Code, v.Message)
 		}
-		fmt.Fprintf(a.options.Err, "重新分配算力的学校估价 %s 积分/天\n%s\n", scalar(preview.PointsPerDay), preview.BillingStart)
+		fmt.Fprintf(a.options.Err, "重新分配算力的学校估价 %s\n%s\n", formatCLIRate(preview.PointsPerDay), preview.BillingStart)
 		fmt.Fprintln(a.options.Err, "原磁盘保留。分配完成后，用 bupt compute instance start 启动实例。")
 		if rate != "" {
 			fmt.Fprintln(a.options.Err, "授权日价上限", scalar(rate), "积分/天")
@@ -110,7 +122,7 @@ func (a *app) createInstanceCommand() *cobra.Command {
 			if *allocate {
 				mode = "仅申请或分配"
 			}
-			fmt.Fprintf(a.options.Err, "%s %s · 规格 %s · 学校估价 %s 积分/天\n截止 %s · 到期处理 %s\n%s\n", mode, scalar(args[0]), scalar(preview.SpecID), scalar(preview.PointsPerDay), preview.Run.Deadline.Local().Format(time.RFC3339), scalar(preview.Run.Policy.Cleanup), preview.BillingStart)
+			fmt.Fprintf(a.options.Err, "%s %s · 规格 %s · 学校估价 %s\n截止 %s · 到期处理 %s\n%s\n", mode, scalar(args[0]), scalar(preview.SpecID), formatCLIRate(preview.PointsPerDay), preview.Run.Deadline.Local().Format(time.RFC3339), scalar(preview.Run.Policy.Cleanup), preview.BillingStart)
 			if len(preview.ResourceConstraints) > 0 {
 				fmt.Fprintln(a.options.Err, "资源", scalar(preview.ResourceConstraints))
 			}

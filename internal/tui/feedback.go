@@ -162,24 +162,3 @@ func (w *workspace) diagnosticPage(ssh *TerminalAction, attach func(feedback.Rep
 	}
 	w.push(p)
 }
-
-func (w *workspace) sshFailure(action TerminalAction, issue feedback.Incident) {
-	reason := "无法建立 SSH 连接，或连接已中断。"
-	switch issue.Code {
-	case "SSH_NOT_PREPARED", "SSH_NOT_READY":
-		reason = "实例的 SSH 路由尚未就绪。"
-	case "SSH_HOST_KEY_MISMATCH":
-		reason = "实例的主机密钥与已核验记录不同，请先检查连接状态。"
-	case "AGENT_NOT_RUNNING", "CONTROLLER_CONNECT", "CONTROLLER_UNAVAILABLE":
-		reason = "当前控制器无法连接。"
-	}
-	facts := []string{"实例  " + strings.Join(action.Args, " "), "原因  " + reason, "错误码  " + issue.Code}
-	w.local("SSH 连接失败", "bupt ssh INSTANCE", func() content {
-		return content{facts: facts, rows: []row{
-			link("retry-ssh", "重试连接", "", "", func() { w.back(); w.foreground(action) }),
-			navLink("check-ssh", "检查连接状态", "", "bupt doctor ssh", func() { w.diagnosticPage(&action, nil) }),
-			w.feedbackAction(issue),
-			navLink("back", "返回原页面", "", "", w.back),
-		}}
-	})
-}

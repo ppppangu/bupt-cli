@@ -127,7 +127,7 @@ func (w *workspace) review(op change) {
 			if plan.PointsPerDay == "" {
 				return w.textContent("暂未获取到日价，请返回重试。")
 			}
-			lines = append(lines, "日价  "+plan.PointsPerDay+" 积分/天")
+			lines = append(lines, "日价  "+formatDailyRate(plan.PointsPerDay))
 			if plan.BillingStart != "" {
 				lines = append(lines, plan.BillingStart)
 			}
