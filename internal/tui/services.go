@@ -225,13 +225,13 @@ func (w *workspace) modelDetail(initial domain.PortalModel) {
 			v.facts = append(v.facts, m.Description)
 		}
 		if t, err := domain.TrialFor(m); err == nil {
-			v.rows = append(v.rows, navLink("try", "在线调试", capability, "bupt help api model invoke --all", func() {
+			v.rows = append(v.rows, navLink("try", "对话与调试", capability, "bupt help api model invoke --all", func() {
 				f := w.modelPlayground(m, t)
 				if createdKey != "" {
 					f.key = createdKey
 				}
 			}),
-				navLink("guide", "用这个模型生成代码", "带入模型和调用密钥", "bupt api guide", func() {
+				navLink("guide", "查看接入代码", "带入当前模型与调用密钥", "bupt api guide", func() {
 					f := &trialForm{model: m, template: t, input: copyTrial(t.Sample)}
 					if stored, ok := w.trialDrafts[w.draftSlot(f)]; ok {
 						f = stored.draft.clone()

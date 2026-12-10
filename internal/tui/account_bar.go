@@ -10,7 +10,7 @@ import (
 	"github.com/rivo/uniseg"
 )
 
-const prefsTitle = "顶栏显示"
+const prefsTitle = "界面与状态栏"
 
 type accountSubscriber interface {
 	WatchAccount(context.Context, bool, func(domain.AccountStatus) error) error

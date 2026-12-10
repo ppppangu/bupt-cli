@@ -22,16 +22,16 @@ func (w *workspace) work() content {
 		}
 	}
 	return content{rows: []row{
-		navLink("jobs", "查看作业输出", fmt.Sprintf("%d 个 · 命令输出与退出码", jobs), "bupt compute job ls --filter kind=job", func() { w.runsPage("", true) }),
-		navLink("runs", "查看实验进度", fmt.Sprintf("%d 个 · 实例、作业与清理期限", len(w.report.Runs)), "bupt compute job ls", func() { w.runsPage("", false) }),
-		navLink("tasks", "查看操作结果", fmt.Sprintf("%d 个待核对 · 申请、启动和释放", w.report.PendingTasks), "bupt compute task ls", w.tasks),
-		navLink("audit", "排查控制器事件", "按时间查看操作记录", "bupt compute audit ls", w.audit),
+		navLink("jobs", "后台任务输出", fmt.Sprintf("%d 个 · 命令输出与退出码", jobs), "bupt compute job ls --filter kind=job", func() { w.runsPage("", true) }),
+		navLink("runs", "运行周期记录", fmt.Sprintf("%d 个 · 服务器、任务与到期清理", len(w.report.Runs)), "bupt compute job ls", func() { w.runsPage("", false) }),
+		navLink("tasks", "平台操作记录", fmt.Sprintf("%d 个待核对 · 创建、启动与释放", w.report.PendingTasks), "bupt compute task ls", w.tasks),
+		navLink("audit", "控制器事件日志", "按时间查看操作记录", "bupt compute audit ls", w.audit),
 	}}
 }
 func (w *workspace) runsPage(instance domain.ID, jobsOnly bool) {
-	title, cmd := "实验进度", "bupt compute lease ls"
+	title, cmd := "运行周期", "bupt compute lease ls"
 	if jobsOnly {
-		title = "后台作业"
+		title = "后台任务"
 		cmd = "bupt compute job ls --filter kind=job"
 	} else if instance != "" {
 		cmd = cmdline("status", string(instance))
@@ -69,11 +69,11 @@ func (w *workspace) runPage(id string) {
 		idx := slices.IndexFunc(snapshot.Instances, func(i domain.Instance) bool { return i.ID != "" && i.ID == r.InstanceID })
 		if r.Kind == "job" {
 			if r.JobName != "" {
-				v.facts = append(v.facts, "作业  "+r.JobName)
+				v.facts = append(v.facts, "任务  "+r.JobName)
 			}
 			if !w.Cached {
-				v.rows = append(v.rows, navLink("stdout", "查看这次作业的输出", "程序标准输出", cmdline("compute", "job", "logs", id, "--stream", "stdout"), func() { w.logs(id, "stdout") }),
-					navLink("stderr", "查看错误输出", "程序标准错误", cmdline("compute", "job", "logs", id, "--stream", "stderr"), func() { w.logs(id, "stderr") }))
+				v.rows = append(v.rows, navLink("stdout", "查看标准输出（stdout）", "程序标准输出", cmdline("compute", "job", "logs", id, "--stream", "stdout"), func() { w.logs(id, "stdout") }),
+					navLink("stderr", "查看错误输出（stderr）", "程序标准错误", cmdline("compute", "job", "logs", id, "--stream", "stderr"), func() { w.logs(id, "stderr") }))
 			}
 		} else if active(r) {
 			w.runProgress(&v, p, snapshot, r, idx)
@@ -86,7 +86,7 @@ func (w *workspace) runPage(id string) {
 		}
 		v.rows = append(v.rows, info("截止时间", moment(r.Deadline)), info("到期处理", label(r.Policy.Cleanup)+" · "+label(r.CleanupState)), info("运行记录 ID", r.ID))
 		if r.InstanceID != "" {
-			v.rows = append(v.rows, navLink("instance", "查看所属实例", r.Name, cmdline("compute", "instance", "show", string(r.InstanceID)), func() {
+			v.rows = append(v.rows, navLink("instance", "查看所属服务器", r.Name, cmdline("compute", "instance", "show", string(r.InstanceID)), func() {
 				w.instancePage(r.InstanceID)
 				w.refreshStatus(false)
 			}))
@@ -95,15 +95,15 @@ func (w *workspace) runPage(id string) {
 			v.rows = append(v.rows, navLink("lease", "查看或调整期限", "时限、清理方式与续期状态", cmdline("compute", "lease", "status", r.ID), func() { w.leasePage(r) }))
 		}
 		if r.LastTaskID != "" {
-			v.rows = append(v.rows, navLink("receipt", "查看最近操作结果", r.LastTaskID, cmdline("compute", "task", "show", r.LastTaskID), func() { w.taskPage(r.LastTaskID) }))
+			v.rows = append(v.rows, navLink("receipt", "查看最近操作记录", r.LastTaskID, cmdline("compute", "task", "show", r.LastTaskID), func() { w.taskPage(r.LastTaskID) }))
 		}
 		if active(r) && !w.Cached {
 			if r.Kind == "job" {
 				v.rows = append(v.rows,
-					w.contextAction("跟随作业输出", "在前台持续查看输出", []string{"compute", "job", "attach"}, id),
-					w.contextAction("等待作业结束", "等待并取得作业退出状态", []string{"compute", "job", "wait"}, id),
-					w.contextAction("调整作业策略", "设置托管时限、续期与清理方式", []string{"compute", "job", "update"}, id),
-					link("cancel", "取消作业…", "按当前周期策略清理", cmdline("compute", "job", "cancel", id), func() { w.cancelReview(r) }))
+					w.contextAction("实时查看输出", "在前台持续跟随标准输出", []string{"compute", "job", "attach"}, id),
+					w.contextAction("等待任务结束", "等待并取得任务退出状态", []string{"compute", "job", "wait"}, id),
+					w.contextAction("调整运行与清理策略", "设置托管时限、续期与到期清理方式", []string{"compute", "job", "update"}, id),
+					link("cancel", "取消任务…", "按当前周期策略清理", cmdline("compute", "job", "cancel", id), func() { w.cancelReview(r) }))
 			} else {
 				v.rows = append(v.rows, w.contextAction("等待托管状态", "选择完成条件", []string{"compute", "lease", "wait"}, id))
 			}
@@ -178,10 +178,10 @@ func (w *workspace) runProgress(v *content, p *page, report domain.StatusReport,
 
 func (w *workspace) tasks() { w.scopedTasks("") }
 func (w *workspace) scopedTasks(instance domain.ID) {
-	w.push(queryPage(w, "平台操作回执", "bupt compute task ls", "task.list", nil, false, func(tasks []domain.TaskRecord) content {
+	w.push(queryPage(w, "平台操作记录", "bupt compute task ls", "task.list", nil, false, func(tasks []domain.TaskRecord) content {
 		tasks = slices.Clone(tasks)
 		slices.SortStableFunc(tasks, func(a, b domain.TaskRecord) int { return b.CreatedAt.Compare(a.CreatedAt) })
-		v := content{empty: "暂无平台操作回执。"}
+		v := content{empty: "暂无平台操作记录。"}
 		for _, t := range tasks {
 			if instance != "" && t.Request.TargetID != instance && (t.Result == nil || t.Result.InstanceID != instance) {
 				continue
@@ -192,27 +192,27 @@ func (w *workspace) scopedTasks(instance domain.ID) {
 	}))
 }
 func (w *workspace) taskPage(id string) {
-	w.push(queryPage(w, "操作回执", cmdline("compute", "task", "show", id), "task.get", map[string]any{"target": id}, false, func(t domain.TaskRecord) content {
+	w.push(queryPage(w, "操作记录详情", cmdline("compute", "task", "show", id), "task.get", map[string]any{"target": id}, false, func(t domain.TaskRecord) content {
 		v := content{facts: []string{label(t.Operation) + " · " + label(t.State), "Task " + t.ID}, rows: []row{info("提交", moment(t.CreatedAt)), info("更新", moment(t.UpdatedAt))}}
 		if t.Result != nil {
 			v.rows = append(v.rows, info("平台返回码", fmt.Sprint(t.Result.Code)), info("结果", t.Result.Message))
 		}
 		if !w.Cached && slices.Contains([]string{"prepared", "submitted", "uncertain", "auth_required"}, t.State) {
-			v.rows = append(v.rows, w.contextAction("等待操作完成", "等待控制器确认此回执的结果", []string{"compute", "task", "wait"}, id))
+			v.rows = append(v.rows, w.contextAction("等待操作完成", "等待控制器确认此记录的结果", []string{"compute", "task", "wait"}, id))
 		}
 		target := t.Request.TargetID
 		if t.Result != nil && t.Result.InstanceID != "" {
 			target = t.Result.InstanceID
 		}
 		if _, ok := w.instance(target); ok {
-			v.rows = append(v.rows, navLink("target", "所属实例", string(target), cmdline("compute", "instance", "show", string(target)), func() { w.instancePage(target) }))
+			v.rows = append(v.rows, navLink("target", "所属服务器", string(target), cmdline("compute", "instance", "show", string(target)), func() { w.instancePage(target) }))
 		}
 		return v
 	}))
 }
 func (w *workspace) audit() {
-	w.push(queryPage(w, "控制器事件", "bupt compute audit ls", "audit.list", map[string]any{"limit": 100}, false, func(events []domain.AuditEvent) content {
-		v := content{empty: "暂无控制器事件。"}
+	w.push(queryPage(w, "控制器事件日志", "bupt compute audit ls", "audit.list", map[string]any{"limit": 100}, false, func(events []domain.AuditEvent) content {
+		v := content{empty: "暂无控制器事件日志。"}
 		events = slices.Clone(events)
 		slices.SortStableFunc(events, func(a, b domain.AuditEvent) int { return b.Time.Compare(a.Time) })
 		for _, e := range events {
@@ -238,7 +238,7 @@ func (p *logPreview) Write(b []byte) (int, error) {
 }
 func (w *workspace) logs(id, stream string) {
 	cmd := cmdline("compute", "job", "logs", id, "--stream", stream)
-	title := "作业输出（stdout）"
+	title := "任务输出（stdout）"
 	if stream == "stderr" {
 		title = "错误输出（stderr）"
 	}
@@ -324,7 +324,7 @@ func (w *workspace) leasePage(r domain.Run) {
 				}
 				deadline := current.CreatedAt.Add(d)
 				if !deadline.After(time.Now()) {
-					return fmt.Errorf("该总时长已用完，可从实例页停止并释放")
+					return fmt.Errorf("该总时长已用完，可从服务器详情页停止并释放")
 				}
 				w.review(change{title: "调整运行上限", method: "lease.set", params: map[string]any{"target": r.ID, "max_runtime": s, "revision": current.PolicyRevision}, args: []string{"compute", "lease", "set", r.ID, "--max-runtime", s}, facts: []string{current.Name + " · " + r.ID, "新的托管截止时间 " + moment(deadline)}})
 				return nil

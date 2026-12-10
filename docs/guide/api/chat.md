@@ -125,7 +125,7 @@ bupt api model example MODEL_ID --text '你好' --format python
 bupt api model example MODEL_ID --text '你好' --format curl
 ```
 
-在工作台 `bupt tui api` →「在线调试」或「在我的程序中调用」里也可以实时切换格式，按 **`c`** 复制或按 **`s`** 保存为新文件：
+在工作台 `bupt tui api` →「接入代码」（或对话台浏览态按 `g`）里也可以实时切换格式，按 **`c`** 复制或按 **`s`** 保存为新文件：
 
 ![在工作台选择模型、切换 Python 与 curl 预览并生成调用代码（演示数据）](../.gitbook/assets/tui-integration.gif)
 

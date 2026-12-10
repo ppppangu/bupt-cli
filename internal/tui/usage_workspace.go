@@ -10,13 +10,17 @@ import (
 
 	"bupt.local/cli/internal/client"
 	"bupt.local/cli/internal/domain"
+	"bupt.local/cli/internal/navigation"
 )
 
 var usageViews = []exampleChoice{
-	{"overview", "总览"}, {"api", "模型 API"}, {"compute", "裸算力"}, {"trend", "趋势"}, {"detail", "明细"},
+	{"overview", "总览"},
+	{"api", "大模型明细"},
+	{"compute", "服务器账单"},
 }
 
-// Views for one service share their loaded data, period and resource scope.
+// Views share their loaded period and resource scope, switching via the top
+// sub-tab bar ([ / ] or mouse click) without duplicating tabs as list rows.
 type usageScreen struct {
 	w               *workspace
 	page            *page
@@ -29,13 +33,14 @@ type usageScreen struct {
 func (w *workspace) usagePage(days int) { w.usageWorkspace(days, false, "") }
 
 func (w *workspace) buildUsagePage(days int, ledger bool, instance domain.ID) *page {
-	p := &page{title: "余额与用量", area: "usage"}
+	p := &page{
+		title:     navigation.BillingTitle,
+		area:      "usage",
+		shortcuts: map[rune]string{'p': "period"},
+	}
 	u := &usageScreen{w: w, page: p, days: days, ledger: ledger, instance: instance, view: "overview", section: "billing"}
 	if ledger {
 		u.view = "compute"
-		if instance != "" {
-			u.view = "detail"
-		}
 	}
 	p.stepSubView = func(delta int) {
 		idx := slices.IndexFunc(usageViews, func(c exampleChoice) bool { return c.id == u.view })
@@ -45,7 +50,6 @@ func (w *workspace) buildUsagePage(days int, ledger bool, instance domain.ID) *p
 		next := (idx + delta + len(usageViews)) % len(usageViews)
 		u.selectView(usageViews[next].id)
 	}
-	p.key = "view/" + u.view
 	u.configure()
 	return p
 }
@@ -59,46 +63,33 @@ func (u *usageScreen) selectView(id string) {
 		return
 	}
 	oldSource := u.ledger
-	switch id {
-	case "overview", "api":
-		u.ledger = false
-	case "compute":
-		u.ledger = true
-	}
+	u.ledger = id == "compute"
 	u.view, u.billPage = id, 0
-	u.page.filter, u.page.key, u.page.reading, u.page.scroll = "", "view/"+id, false, 0
+	u.page.filter, u.page.key, u.page.reading, u.page.scroll = "", "", false, 0
 	if oldSource != u.ledger {
 		u.reload()
 	}
 }
 
+func (u *usageScreen) subTabs() *subTabBar {
+	return &subTabBar{
+		items:    usageViews,
+		active:   u.view,
+		onSelect: u.selectView,
+		right:    fmt.Sprintf("近 %d 天 · p 切周期 · [ / ]", u.days),
+	}
+}
+
+func (u *usageScreen) periodRow() row {
+	return withHotkey(link("period", fmt.Sprintf("统计周期  近 %d 天", u.days), "切换近 7 天、30 天或自定义天数", "", u.pickPeriod), 'p')
+}
+
 func (u *usageScreen) controls() content {
-	v := content{fullWidth: true, facts: []string{subViewBanner(usageViews, u.view)}}
-	for _, tab := range usageViews {
-		title := tab.label
-		if tab.id == u.view {
-			title += "  · 当前"
-		}
-		id := tab.id
-		v.rows = append(v.rows, link("view/"+id, title, "", "", func() { u.selectView(id) }))
+	return content{
+		fullWidth: true,
+		subTabs:   u.subTabs(),
+		rows:      []row{u.periodRow()},
 	}
-	v.rows = append(v.rows, link("period", fmt.Sprintf("统计周期  近 %d 天", u.days), "", "", u.pickPeriod))
-	if u.view == "trend" || u.view == "detail" {
-		label, source := "模型 API", "api"
-		if u.ledger {
-			label, source = "裸算力", "compute"
-		}
-		v.rows = append(v.rows, link("source", "数据来源  "+label, "", "", func() {
-			u.w.chooseExample("数据来源", []exampleChoice{{"api", "模型 API"}, {"compute", "裸算力"}}, source, func(c exampleChoice) {
-				next := c.id == "compute"
-				if u.ledger != next {
-					u.ledger = next
-					u.reload()
-				}
-			})
-		}))
-	}
-	return v
 }
 
 func (u *usageScreen) pickPeriod() {
@@ -129,6 +120,7 @@ func (u *usageScreen) pickPeriod() {
 		apply(n)
 	})
 }
+
 func (u *usageScreen) reload() {
 	u.page.filter, u.billPage = "", 0
 	u.configure()
@@ -142,6 +134,7 @@ func (u *usageScreen) turnBillPage(page int, label string) {
 	}
 	u.billPage, p.scroll, p.reading = page, 0, false
 }
+
 func (u *usageScreen) configure() {
 	p, w := u.page, u.w
 	p.readNavigation = u.controls
@@ -153,7 +146,7 @@ func (u *usageScreen) configure() {
 			p.load = func(context.Context) (func() content, error) {
 				return func() content {
 					v := u.controls()
-					v.facts = []string{"学校尚未开放裸算力账单。"}
+					v.facts = []string{"学校尚未开放服务器账单查询。"}
 					return v
 				}, nil
 			}
@@ -166,83 +159,124 @@ func (u *usageScreen) configure() {
 	p.load = queryPage(w, p.title, p.command, p.queryMethod, map[string]any{"section": "usage", "days": u.days, "cached": w.Cached}, false, u.portalContent).load
 }
 
+func (u *usageScreen) serverBillingSummary() string {
+	instances := u.w.report.Instances
+	if len(instances) == 0 {
+		return "暂无服务器"
+	}
+	var running, billing, recycle int
+	for _, i := range instances {
+		if i.State == "running" {
+			running++
+		}
+		if i.Reserved || i.ReserveType == "no" && i.State == "running" {
+			billing++
+		} else if i.State == "stopped" && !i.Reserved {
+			recycle++
+		}
+	}
+	return fmt.Sprintf("运行 %d 台 · 占卡计费 %d 台 · 回收站 %d 台", running, billing, recycle)
+}
+
 func (u *usageScreen) portalContent(reply domain.PortalContent[domain.PortalUsage]) content {
 	w, data := u.w, reply.Data
-	v := u.controls()
-	v.facts = portalNotes(reply.PortalObservation)
+	v := content{
+		fullWidth: true,
+		subTabs:   u.subTabs(),
+		facts:     portalNotes(reply.PortalObservation),
+	}
 	window := client.SchoolUsageWindow(time.Now(), u.days)
 	aligned := window.MatchesPortal(data)
 	if aligned {
 		v.facts = append(v.facts, window.Start+" 至 "+window.End+" · "+window.Timezone)
 	} else {
-		v.facts = append(v.facts, "学校门户的统计日期未能与算力账单对齐")
+		v.facts = append(v.facts, "学校门户统计日期未能与账单窗口完全对齐")
 	}
-	if u.view == "overview" || u.view == "api" {
-		balance := "—"
-		if reply.Account != nil {
-			balance = domain.FormatPoints(reply.Account.Balance)
-		}
-		v.rows = append(v.rows, w.staticMetric("balance", "模型账户余额", balance+" 点")...)
+
+	balance := "—"
+	if reply.Account != nil {
+		balance = domain.FormatPoints(reply.Account.Balance)
+	}
+	fee := "门户未提供"
+	if data.CostPoints != nil && (data.Available == nil || *data.Available) {
+		fee = domain.FormatPoints(data.CostPoints) + " 点"
+	}
+	feeLabel := fmt.Sprintf("近 %d 天实扣积分", u.days)
+	if !aligned {
+		feeLabel = "门户报告扣费（日期待核对）"
+	}
+
+	if u.view == "overview" {
+		v.rows = append(v.rows, sectionHeader("bill-api", "大模型账户"))
+		v.rows = append(v.rows, w.staticMetric("balance", "当前余额", balance+" 点")...)
 		if reply.Account != nil && reply.Account.FreeQuota != nil {
-			v.rows = append(v.rows, w.staticMetric("quota", "模型免费额度", domain.FormatPoints(reply.Account.FreeQuota)+" 点")...)
+			v.rows = append(v.rows, w.staticMetric("quota", "免费额度", domain.FormatPoints(reply.Account.FreeQuota)+" 点")...)
 		}
-		fee := "门户未提供"
-		if data.CostPoints != nil && (data.Available == nil || *data.Available) {
-			fee = domain.FormatPoints(data.CostPoints) + " 点"
+		v.rows = append(v.rows, w.staticMetric("fees", feeLabel, fee)...)
+		if data.Available != nil && !*data.Available {
+			v.rows = append(v.rows, row{key: "unavailable", title: "本期模型用量暂不可用。"})
+		} else {
+			v.rows = append(v.rows, w.staticMetric("calls", "调用次数", countText(data.Calls))...)
+			v.rows = append(v.rows, w.staticMetric("tokens", "Token 用量", countText(data.Tokens))...)
+			v.rows = append(v.rows, w.staticMetric("success", "成功率", percent(data.SuccessRate))...)
 		}
-		label := "本期模型实扣积分"
-		if !aligned {
-			label = "门户报告扣费（日期待核对）"
+		v.rows = append(v.rows, navLink("goto-api-detail", "查看大模型趋势与按模型明细", "每日 Token 走势及各模型消耗", "", func() { u.selectView("api") }))
+
+		v.rows = append(v.rows, sectionHeader("bill-compute", "算力服务器"))
+		v.rows = append(v.rows, w.staticMetric("servers", "当前服务器", u.serverBillingSummary())...)
+		for _, c := range filterCapacity(w.report.Capacity, false) {
+			v.rows = append(v.rows, w.staticMetric("quota/"+c.Scope+"/"+c.Resource, "配额 · "+c.Resource+"（已用 / 上限）", c.Amounts())...)
 		}
-		v.rows = append(v.rows, w.staticMetric("fees", label, fee)...)
-		if u.view == "overview" {
-			for _, c := range w.report.Capacity {
-				v.rows = append(v.rows, w.staticMetric("quota/"+c.Scope+"/"+c.Resource, "算力配额 · "+c.Resource+"（已用 / 上限）", c.Amounts())...)
-			}
-		}
-	}
-	if data.Available != nil && !*data.Available {
-		v.rows = append(v.rows, row{key: "unavailable", title: "本期模型用量暂不可用。"})
+		v.rows = append(v.rows, navLink("goto-compute-bill", "查看服务器费用、存储详单与流水", "切换到「服务器账单」核对明细", "bupt compute usage", func() { u.selectView("compute") }))
+		v.rows = append(v.rows, sectionHeader("bill-range", "统计设置"), u.periodRow())
 		return v
 	}
-	switch u.view {
-	case "overview", "api":
-		v.rows = append(v.rows, w.staticMetric("calls", "模型调用次数", countText(data.Calls))...)
-		v.rows = append(v.rows, w.staticMetric("tokens", "Token 用量", countText(data.Tokens))...)
-		if u.view == "api" {
-			v.rows = append(v.rows, w.staticMetric("success", "成功率", percent(data.SuccessRate))...)
-			v.rows = append(v.rows, w.staticMetric("input-total", "输入 Token", countText(periodSum(data.Input, u.days)))...)
-			v.rows = append(v.rows, w.staticMetric("output-total", "输出 Token", countText(periodSum(data.Output, u.days)))...)
-		}
-	case "trend":
-		in, out, span := trendLines(data, max(1, w.metricWidth()-5))
-		if span == 0 {
-			v.rows = append(v.rows, row{key: "trend", title: "暂无每日用量。"})
-			break
-		}
-		v.rows = append(v.rows, row{key: "trend", title: fmt.Sprintf("每日 Token 趋势 · 每格 %d 日 · ? 缺测", span)}, row{key: "in", title: "入  " + in}, row{key: "out", title: "出  " + out})
-		table := w.usageDayRows(data)
-		v.rows = append(v.rows, table.rows...)
-	case "detail":
-		group, by := "日期", "date"
-		if u.byModel {
-			group, by = "模型", "model"
-		}
-		v.rows = append(v.rows, link("group", "明细分组  "+group, "", "", func() {
+
+	// u.view == "api": unified Model API billing (metrics + trend + daily/per-model breakdown)
+	v.rows = append(v.rows, sectionHeader("api-summary", "大模型用量汇总"))
+	v.rows = append(v.rows, w.staticMetric("balance", "当前余额", balance+" 点")...)
+	v.rows = append(v.rows, w.staticMetric("fees", feeLabel, fee)...)
+	if data.Available != nil && !*data.Available {
+		v.rows = append(v.rows, row{key: "unavailable", title: "本期模型用量暂不可用。"}, u.periodRow())
+		return v
+	}
+	v.rows = append(v.rows,
+		w.staticMetric("calls", "调用次数", countText(data.Calls))...,
+	)
+	v.rows = append(v.rows,
+		w.staticMetric("input-total", "输入 Token", countText(periodSum(data.Input, u.days)))...,
+	)
+	v.rows = append(v.rows,
+		w.staticMetric("output-total", "输出 Token", countText(periodSum(data.Output, u.days)))...,
+	)
+	if in, out, span := trendLines(data, max(1, w.metricWidth()-5)); span > 0 {
+		v.rows = append(v.rows,
+			sectionHeader("api-trend", fmt.Sprintf("每日 Token 趋势（每格 %d 日 · ? 缺测）", span)),
+			row{key: "in", title: "入  " + in},
+			row{key: "out", title: "出  " + out},
+		)
+	}
+	group, by := "按日期", "date"
+	if u.byModel {
+		group, by = "按模型", "model"
+	}
+	v.rows = append(v.rows,
+		sectionHeader("api-detail", "消耗明细（/ 筛选）"),
+		link("group", "明细分组  "+group, "切换按日期或按模型查看", "", func() {
 			w.chooseExample("明细分组", []exampleChoice{{"date", "按日期"}, {"model", "按模型"}}, by, func(c exampleChoice) { u.byModel = c.id == "model"; u.page.filter = "" })
-		}))
-		var table content
-		if u.byModel {
-			table = w.usageModelRows(data.Models, u.page.command)
-		} else {
-			table = w.usageDayRows(data)
-		}
-		v.facts = append(v.facts, "/ 筛选"+group+" · 学校按"+group+"汇总用量")
-		if len(table.rows) == 0 {
-			v.rows = append(v.rows, row{key: "empty", title: table.empty})
-		} else {
-			v.rows = append(v.rows, table.rows...)
-		}
+		}),
+		u.periodRow(),
+	)
+	var table content
+	if u.byModel {
+		table = w.usageModelRows(data.Models, u.page.command)
+	} else {
+		table = w.usageDayRows(data)
+	}
+	if len(table.rows) == 0 {
+		v.rows = append(v.rows, row{key: "empty", title: table.empty})
+	} else {
+		v.rows = append(v.rows, table.rows...)
 	}
 	return v
 }

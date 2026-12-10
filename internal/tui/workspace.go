@@ -63,8 +63,23 @@ func (r row) matches(query string) bool {
 	return strings.Contains(strings.ToLower(strings.Join([]string{r.title, r.detail, r.key, r.aliases}, " ")), query)
 }
 
+type subTabBar struct {
+	items    []exampleChoice
+	active   string
+	onSelect func(string)
+	right    string
+}
+
+type subTabHit struct {
+	id       string
+	left     int
+	right    int
+	onSelect func(string)
+}
+
 type content struct {
 	incident    feedback.Incident
+	subTabs     *subTabBar
 	panelTitle  string
 	panelFooter string
 	panel       []string
@@ -90,6 +105,7 @@ type page struct {
 	custom            customView
 	onLeave           func()
 	onFocus           func(string)
+	onReady           func()
 	newKeyID          string
 	overlay           bool
 	quitConfirm       bool
@@ -167,6 +183,8 @@ type workspace struct {
 	tabs                                               []workspaceTab
 	activeTab                                          int
 	tabHits                                            []tabHit
+	subTabHits                                         []subTabHit
+	subTabY                                            int
 	pages                                              []*page
 	cachedModels                                       []domain.PortalModel
 	cachedKeys                                         []domain.PortalKey
@@ -465,6 +483,12 @@ func (w *workspace) fetchPage(p *page, refresh bool) {
 					p.build()
 				}
 			}
+			if err == nil && p.onReady != nil {
+				fn := p.onReady
+				p.onReady = nil
+				fn()
+				return
+			}
 			if err != nil {
 				p.problemCode = errorCode(err)
 				p.incident = feedback.FromError(p.queryMethod, err)
@@ -684,7 +708,7 @@ func (w *workspace) showHelp() {
 		instructions += "\n本页快捷：" + hotkeys
 	}
 	if p.bench == "code" {
-		instructions += "\nc 复制当前预览，s 另存为新文件。选「环境配置与依赖」可以切换到配置说明。"
+		instructions += "\nc 复制当前预览，s 另存为新文件。选「环境变量配置」可切换到导出 API Key 命令。"
 	} else if p.copyText != "" {
 		instructions = "↑↓ 阅读，Enter 或 c 复制全文。\ns 另存为新文件。可用 Tab 跳到操作，再按 Enter 执行所选项。"
 	} else if v.document || actionFrom(v.rows, 0, 1) < 0 {
@@ -717,9 +741,6 @@ func (w *workspace) showHelp() {
 		add("cli", "选中行的 CLI 用法", selected)
 		if p.command != selected {
 			add("page", "本页相关的 CLI 用法", p.command)
-		}
-		if p.area == "compute" && p.title != "更多算力工具" {
-			v.rows = append(v.rows, w.computeToolsLink())
 		}
 		if issue.Code != "" {
 			v.rows = append(v.rows, w.feedbackAction(issue))

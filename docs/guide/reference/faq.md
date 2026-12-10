@@ -38,7 +38,7 @@
 **停机（`stop`）只关闭机器，不会归还 GPU/CPU/内存预留，计算资源仍按原价计费。** 必须执行 `bupt compute instance release NAME --wait` 归还算力，计算资源才停止计费。释放后仍会每天出现实例磁盘的存储详单，按学校《计费统计》该存储详单不扣点（见[实例状态与计费周期](../compute/overview.md)）。
 
 ### 一直在审批或排队怎么办？
-用 `bupt compute instance wait --operation OPERATION_ID` 续等，或在工作台「我的实例」刷新。注意排队时间也计入托管运行上限；如果不再等待，可用 `bupt compute instance cancel-queue NAME` 撤回排队申请。
+用 `bupt compute instance wait --operation OPERATION_ID` 续等，或在工作台「我的服务器」刷新。注意排队时间也计入托管运行上限；如果不再等待，可用 `bupt compute instance cancel-queue NAME` 撤回排队申请。
 
 ### SSH 连不上，或者校内能连、校外超时？
 先用 `bupt compute instance show NAME` 确认实例已进入 `running`；若提示需要实例终端密码，运行 `bupt auth access` 后重新 `wait`。校外访问实例 SSH 端口不能仅靠 WebVPN 扫码，需可达的直连地址或配置 SSH 中继，详见[连接、端口转发与文件传输](../compute/connect-and-files.md#连不上时怎么排查)。

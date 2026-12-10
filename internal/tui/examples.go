@@ -85,7 +85,7 @@ func (w *workspace) integrationExamples(seed *trialForm) {
 		browser.model = seed.model.ID
 		browser.drafts[browser.model] = seed
 	}
-	p := &page{title: "代码工作台", bench: "code", command: "bupt api guide", queryMethod: "portal.read"}
+	p := &page{title: "接入代码", bench: "code", command: "bupt api guide", queryMethod: "portal.read"}
 	p.acceptDraft = func(d *trialForm) { browser.model = d.model.ID; browser.drafts[browser.model] = d }
 	owner := w.bar.snapshot.CampusID
 	p.onLeave = func() {
@@ -162,7 +162,11 @@ func (w *workspace) integrationExamples(seed *trialForm) {
 					if f.external && format.id != "bupt" {
 						key = "环境变量 BUPT_API_KEY"
 					}
-					v.rows = append(v.rows, link("setup", "调用密钥", key, "bupt api key", func() { w.selectTrialKey(p, f, nil, format.id != "bupt") }), link("config", "环境配置与依赖", "查看或收起配置命令", "", func() { config = !config; expanded = false }))
+					envDetail := "切换到导出 API Key 命令"
+					if config {
+						envDetail = "当前预览配置命令 · 回车切回代码"
+					}
+					v.rows = append(v.rows, link("setup", "调用密钥", key, "bupt api key", func() { w.selectTrialKey(p, f, nil, format.id != "bupt") }), link("config", "环境变量配置", envDetail, "", func() { config = !config; expanded = false }))
 				}
 				cmd := cmdline(f.args(false, "--format", format.id)...)
 				generate := f.model.ExampleCode
@@ -190,9 +194,9 @@ func (w *workspace) integrationExamples(seed *trialForm) {
 						body = "先在「调用密钥」中选择密钥。"
 						err = nil
 					}
-					v.panelTitle = "环境配置"
+					v.panelTitle = "环境变量配置（导出 API Key）"
 				} else {
-					v.panelTitle = "代码预览 · " + format.label
+					v.panelTitle = "接入代码 · " + format.label
 				}
 				if err != nil {
 					v.panel = []string{"补全输入即可预览此格式的代码。"}
@@ -205,7 +209,7 @@ func (w *workspace) integrationExamples(seed *trialForm) {
 					}
 					v.rows = append(v.rows, link("copy", "复制"+caption, "c · 全文", cmd, func() { w.copySnippet(body) }), link("save", "另存"+caption, "s · 写入新文件", cmd, func() { w.saveSnippet(body) }), link("preview", "展开或收起全文", format.label, cmd, func() { expanded = !expanded }))
 				}
-				v.rows = append(v.rows, navLink("trial", "在线调试", "带当前模型和输入打开调试工作台", "bupt help api model invoke --all", func() { w.switchWorkbench("trial", f) }))
+				v.rows = append(v.rows, navLink("trial", "对话与调试", "带当前模型和输入打开调试台", "bupt help api model invoke --all", func() { w.switchWorkbench("trial", f) }))
 			}
 			if base != "" {
 				v.rows = append(v.rows, link("base", "复制 Base URL", base, "bupt api guide", func() { w.copySnippet(base) }))

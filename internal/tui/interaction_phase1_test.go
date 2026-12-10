@@ -60,7 +60,7 @@ func TestCreateFormCleanupPolicyAdvancedFoldF2AndQuitGuard(t *testing.T) {
 	// F2 triggers preview with the chosen cleanup=none policy.
 	navPress(w, tcell.KeyF2)
 	waitFor(t, w, func() bool { return !w.current().loading })
-	if seenCleanup != "none" || w.current().title != "确认创建实例" {
+	if seenCleanup != "none" || w.current().title != "确认新建服务器" {
 		t.Fatalf("expected review with cleanup=none, got cleanup=%q title=%q", seenCleanup, w.current().title)
 	}
 	// Clearing draft restores default cleanup policy.

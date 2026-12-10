@@ -68,7 +68,7 @@ func trialTitle(kind string) string {
 			return task.title
 		}
 	}
-	return "在线调试"
+	return "对话与调试"
 }
 func supportedModels(models []domain.PortalModel, kind string) []domain.PortalModel {
 	if kind == "similarity" {
@@ -82,9 +82,55 @@ func supportedModels(models []domain.PortalModel, kind string) []domain.PortalMo
 	}
 	return out
 }
+func (w *workspace) openDirectChatTrial() {
+	if len(w.cachedModels) > 0 {
+		if chatModels := supportedModels(w.cachedModels, "chat"); len(chatModels) > 0 {
+			idx := max(0, slices.IndexFunc(chatModels, func(m domain.PortalModel) bool { return m.Health == "ok" }))
+			m := chatModels[idx]
+			t, _ := domain.TrialFor(m)
+			w.modelPlayground(m, t, w.cachedModels...)
+			return
+		}
+	}
+	var p *page
+	p = &page{title: "对话与调试", area: "api", command: "bupt api model", queryMethod: "portal.read"}
+	var loadedModels []domain.PortalModel
+	p.load = func(ctx context.Context) (func() content, error) {
+		catalog, err := w.readTrialPage(ctx, "model")
+		if err != nil {
+			return nil, err
+		}
+		loadedModels = catalog.Models
+		chatModels := supportedModels(catalog.Models, "chat")
+		if len(chatModels) == 0 {
+			return func() content {
+				if len(catalog.Models) > 0 {
+					w.cachedModels = slices.Clone(catalog.Models)
+				}
+				return w.trialTaskChoices(p, catalog.Models, nil)
+			}, nil
+		}
+		return func() content { return content{} }, nil
+	}
+	p.onReady = func() {
+		if len(loadedModels) > 0 {
+			w.cachedModels = slices.Clone(loadedModels)
+		}
+		chatModels := supportedModels(loadedModels, "chat")
+		if len(chatModels) == 0 {
+			return
+		}
+		idx := max(0, slices.IndexFunc(chatModels, func(m domain.PortalModel) bool { return m.Health == "ok" }))
+		m := chatModels[idx]
+		t, _ := domain.TrialFor(m)
+		w.resumeTrial(p, newTrialForm(m, t, loadedModels))
+	}
+	w.push(p)
+}
+
 func (w *workspace) chooseTrialModel() {
 	var p *page
-	p = queryPage(w, "在线调试", "bupt api model", "portal.read", map[string]any{"section": "model", "cached": w.Cached}, false, func(c domain.PortalPage) content {
+	p = queryPage(w, "对话与调试", "bupt api model", "portal.read", map[string]any{"section": "model", "cached": w.Cached}, false, func(c domain.PortalPage) content {
 		if len(c.Models) > 0 {
 			w.cachedModels = slices.Clone(c.Models)
 		}
@@ -247,7 +293,7 @@ func (w *workspace) trialWorkspaceWithTurns(p *page, f *trialForm, last trialOut
 		p = &page{}
 	}
 	p.custom = nil
-	p.title, p.bench, p.command, p.queryMethod = "在线调试", "trial", "bupt help api model invoke --all", "portal.read"
+	p.title, p.bench, p.command, p.queryMethod = "对话与调试", "trial", "bupt help api model invoke --all", "portal.read"
 	p.filter, p.key, p.scroll, p.focus, p.reading = "", f.firstInput(), 0, 0, false
 	owner := w.bar.snapshot.CampusID
 	if f.template.Kind == "chat" {

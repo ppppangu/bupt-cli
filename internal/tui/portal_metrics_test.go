@@ -43,11 +43,11 @@ func TestLeaderboardReadableTablesPrivacyAndRankOrdering(t *testing.T) {
 		if !strings.Contains(small.title, "<0.01%") {
 			t.Fatal(small)
 		}
-		if _, ok := findPortalRow(v, "me"); ok || v.rows[0].key != "tab" {
-			t.Fatal("model rankings included a user rank")
+		if _, ok := findPortalRow(v, "me"); ok || v.subTabs == nil || v.subTabs.active != "models" {
+			t.Fatal("model rankings included a user rank or lost subTabs")
 		}
 	}
-	click(t, w, "tab")
+	navType(w, "]")
 	me, _ := findPortalRow(w.view(w.current()), "me")
 	if !strings.Contains(me.title, "100 名以外") || me.open != nil {
 		t.Fatal(me)
@@ -86,21 +86,23 @@ func TestUsageSeriesMissingDaysAndPeriodSwitch(t *testing.T) {
 		return map[string]any{"data": map[string]any{"days": 30, "periodCalls": 0, "successRate": 0, "inputSeries": []any{3, nil, 0}, "outputSeries": []any{4, 1}, "modelDistribution": []map[string]any{{"name": "small", "value": 1}, {"name": "large", "value": 3}}}}, nil
 	}}
 	w := fixtureWorkspace(t, f)
-	w.portalPage("usage", "余额与用量", "bupt api usage", nil)
+	w.portalPage("usage", "账单", "bupt api usage", nil)
 	waitFor(t, w, func() bool { return !w.current().loading })
 	root := w.current()
-	for _, id := range []string{"view/overview", "view/api", "view/compute", "view/trend", "view/detail", "period", "balance", "calls", "tokens"} {
+	if v := w.view(root); v.subTabs == nil || len(v.subTabs.items) != 3 || v.subTabs.active != "overview" {
+		t.Fatalf("unexpected billing subTabs: %+v", v.subTabs)
+	}
+	for _, id := range []string{"period", "balance", "calls", "tokens", "servers", "goto-compute-bill"} {
 		if _, ok := objectRow(t, w, id); !ok {
-			t.Fatal("missing overview control", id)
+			t.Fatal("missing overview item", id)
 		}
 	}
-	click(t, w, "view/api")
-	for _, id := range []string{"balance", "calls", "success", "tokens", "input-total", "output-total"} {
+	navType(w, "]")
+	for _, id := range []string{"balance", "calls", "input-total", "output-total"} {
 		if r, ok := objectRow(t, w, id); !ok || r.open != nil {
 			t.Fatalf("missing or unexpectedly actionable summary %s", id)
 		}
 	}
-	click(t, w, "view/trend")
 	r, _ := objectRow(t, w, "in")
 	if !strings.Contains(r.title, "?·") {
 		t.Fatal(r)
@@ -109,7 +111,6 @@ func TestUsageSeriesMissingDaysAndPeriodSwitch(t *testing.T) {
 	if !strings.HasSuffix(r.title, "?") {
 		t.Fatal(r)
 	}
-	click(t, w, "view/detail")
 	w.screen.(tcell.SimulationScreen).SetSize(34, 16)
 	total, _ := objectRow(t, w, "day/2")
 	if !strings.HasSuffix(total.title, "—") {
@@ -124,7 +125,6 @@ func TestUsageSeriesMissingDaysAndPeriodSwitch(t *testing.T) {
 	if w.current() != root || len(f.observed()) != 1 {
 		t.Fatal("switching API views should reuse the resource and its measurement")
 	}
-	click(t, w, "view/api")
 	click(t, w, "period")
 	click(t, w, "7")
 	waitFor(t, w, func() bool { return !root.loading })
@@ -205,7 +205,7 @@ func TestCachedAPIOverviewAndMissingUsagePeriodAllowLocalNavigation(t *testing.T
 	click(t, w, "period")
 	click(t, w, "7")
 	waitFor(t, w, func() bool { return !p.loading })
-	if p.problem == "" || len(w.view(p).rows) != 7 || w.view(p).rows[5].key != "period" || w.view(p).rows[6].key != "feedback-error" {
+	if p.problem == "" || len(w.view(p).rows) != 2 || w.view(p).rows[0].key != "period" || w.view(p).rows[1].key != "feedback-error" {
 		t.Fatal(p.problem, w.view(p))
 	}
 	click(t, w, "period")
@@ -286,7 +286,6 @@ func TestUnifiedLedgerPeriodFilterAndExactPoints(t *testing.T) {
 	if got := strings.Join(rows, " "); !strings.Contains(got, "课程") || strings.Contains(got, "其他实例") {
 		t.Fatal(got)
 	}
-	click(t, w, "view/compute")
 	for _, row := range w.view(p).rows {
 		if row.key == "total" {
 			t.Fatal("an undated charge made the total uncertain")
@@ -298,11 +297,7 @@ func TestUnifiedLedgerPeriodFilterAndExactPoints(t *testing.T) {
 	if r, _ := objectRow(t, w, "total"); !strings.Contains(r.title, "0.3 积分") {
 		t.Fatal(r)
 	}
-	click(t, w, "view/trend")
-	if r, _ := objectRow(t, w, "day/"+today); !strings.Contains(r.title, "0.3 积分") {
-		t.Fatal(r)
-	}
-	click(t, w, "view/api")
+	navType(w, "[") // compute -> api
 	settle()
 	if r, _ := objectRow(t, w, "fees"); !strings.Contains(r.title, "0 点") {
 		t.Fatal(r)

@@ -73,7 +73,7 @@ func (w *workspace) startOnNode(i domain.Instance, allocation *domain.Run) {
 		if p, ok := w.Config.Presets[w.Config.DefaultPreset]; ok {
 			policy = p.Policy
 		}
-		w.resourceForm("启动实例", &draft{instance: &i, name: w.instanceName(i), node: n, policy: policy, limit: policy.MaxRuntime})
+		w.resourceForm("启动服务器", &draft{instance: &i, name: w.instanceName(i), node: n, policy: policy, limit: policy.MaxRuntime})
 	}
 	if len(i.Nodes) <= 1 {
 		var n domain.Node
@@ -123,7 +123,7 @@ func (w *workspace) createForm(s domain.Spec, preset *domain.Preset) {
 	d := &draft{spec: s, preset: preset, policy: policy, limit: policy.MaxRuntime, resources: map[string]string{}}
 	d.initDefaults()
 	w.restoreCreateDraft(d)
-	w.resourceForm("创建实例", d)
+	w.resourceForm("新建服务器", d)
 }
 
 // A chosen template opens directly on the editable application. Refreshing
@@ -133,12 +133,12 @@ func (w *workspace) createFromTemplate(t domain.TemplateSummary, pool string) {
 	d := &draft{spec: domain.Spec{ID: t.ID}, policy: policy, limit: policy.MaxRuntime, pool: pool, catalog: t.Resources, resources: map[string]string{}}
 	d.initDefaults()
 	w.restoreCreateDraft(d)
-	p := queryPage(w, "创建实例", cmdline("compute", "catalog", "show", string(t.ID)), "spec.show", map[string]any{"target": t.ID}, true, func(spec domain.Spec) content {
+	p := queryPage(w, "新建服务器", cmdline("compute", "catalog", "show", string(t.ID)), "spec.show", map[string]any{"target": t.ID}, true, func(spec domain.Spec) content {
 		if spec.ID == "" || spec.ID != t.ID {
-			return content{empty: "模板已变更，请返回资源目录重新选择。"}
+			return content{empty: "机型模板已变更，请返回机型目录重新选择。"}
 		}
 		d.spec = spec
-		return w.resourceFields("创建实例", d)
+		return w.resourceFields("新建服务器", d)
 	})
 	p.createStep = true
 	p.nextKey = "preview"
@@ -183,10 +183,10 @@ func (w *workspace) resourceFields(title string, d *draft) content {
 	}
 	v.rows = append(v.rows, sectionHeader("basic", "基本配置"))
 	if !d.restore {
-		v.rows = append(v.rows, w.field("name", "实例名称", &d.name, "必填，给这次实验起名"))
+		v.rows = append(v.rows, w.field("name", "服务器名称", &d.name, "必填，给这台服务器起名"))
 	}
 	v.rows = append(v.rows, w.field("limit", limitLabel, &d.limit, until, func() { w.saveCreateDraft(d) }))
-	cleanupRow := link("cleanup", "到期清理策略", domain.CleanupSummary(d.policy.Cleanup), "", func() {
+	cleanupRow := link("cleanup", "到期自动处理", domain.CleanupSummary(d.policy.Cleanup), "", func() {
 		d.policy.Cleanup = nextCleanupMode(d.policy.Cleanup)
 		w.saveCreateDraft(d)
 	})
@@ -203,7 +203,7 @@ func (w *workspace) resourceFields(title string, d *draft) content {
 		target := ""
 		if !d.restore && d.name == "" {
 			target = "name"
-			w.notice = "请先填写实例名称"
+			w.notice = "请先填写服务器名称"
 		} else if d.limit == "" && d.policy.Until.IsZero() {
 			target = "limit"
 			w.notice = "请先填写" + limitLabel + "，例如 30m"
@@ -238,19 +238,19 @@ func (w *workspace) resourceFields(title string, d *draft) content {
 	if d.forceStop {
 		force = "已授权"
 	}
-	advanced = append(advanced, link("force-stop", "宽限期后强制停机", force, "", func() { d.forceStop = !d.forceStop }))
+	advanced = append(advanced, link("force-stop", "超时允许强制关机", force, "", func() { d.forceStop = !d.forceStop }))
 	if d.instance == nil {
-		price := link("estimate", "刷新学校估价", "按当前配置查询每日积分", "bupt compute catalog estimate", func() { w.loadDraftQuote(d) })
+		price := link("estimate", "刷新日价估算", "按当前配置查询每日积分", "bupt compute catalog estimate", func() { w.loadDraftQuote(d) })
 		price.verb = "查询估价"
 		advanced = append(advanced, price)
 		if d.preset == nil {
-			advanced = append(advanced, navLink("spec", "查看模板说明", "学校公布的规格和可选值", cmdline("spec", "show", string(d.spec.ID)), func() {
+			advanced = append(advanced, navLink("spec", "查看机型说明", "学校公布的规格、镜像和可选值", cmdline("spec", "show", string(d.spec.ID)), func() {
 				lines := []string{strings.TrimSpace(d.spec.Name + " " + d.spec.Version), d.spec.Description}
 				for _, r := range constraintRows(d.spec.Options["resourceConstraints"]) {
 					lines = append(lines, r.title+"  "+r.detail)
 				}
 				lines = append(lines, "模板 ID  "+string(d.spec.ID))
-				w.textPage("模板说明", cmdline("spec", "show", string(d.spec.ID)), strings.Join(lines, "\n"))
+				w.textPage("机型说明", cmdline("spec", "show", string(d.spec.ID)), strings.Join(lines, "\n"))
 			}))
 		}
 	}
@@ -263,7 +263,7 @@ func (w *workspace) resourceFields(title string, d *draft) content {
 		}))
 	}
 	if len(advanced) > 0 {
-		v.groups = append(v.groups, navGroup{key: "advanced", title: "高级选项", summary: "创建方式、强停、估价、模板说明与草稿", items: advanced})
+		v.groups = append(v.groups, navGroup{key: "advanced", title: "高级选项", summary: "创建方式、强制关机、日价估算、机型说明与草稿", items: advanced})
 	}
 	return v
 }

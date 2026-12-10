@@ -6,13 +6,12 @@ import (
 
 func (w *workspace) helpHome() {
 	w.local(navigation.HelpTitle, "bupt help tutorial", func() content {
-		v := content{facts: []string{"作者可协助排查。", "账号、计费、审批和权限由学校管理部门处理。"}, rows: []row{
-			navLink("feedback-topics", "反馈问题", "按问题类型生成邮件", "bupt feedback --template", w.feedbackTopics),
-			navLink("usage-help", "使用帮助", "快捷键、模型 API 和裸算力指南", "bupt help tutorial", w.usageHelp),
+		v := content{facts: []string{"工具故障可联系作者协助排查。", "账号、计费、审批和配额由学校管理部门处理。"}, rows: []row{
+			navLink("feedback-topics", "反馈问题", "按问题类型生成脱敏反馈模板", "bupt feedback --template", w.feedbackTopics),
+			navLink("usage-help", "使用帮助", "快捷键、大模型 API 与算力服务器指南", "bupt help tutorial", w.usageHelp),
 			navLink("diagnostics", "运行诊断", "检查程序与控制器并查看脱敏报告", "bupt doctor --report", func() { w.diagnosticPage(nil, nil) }),
 			navLink("author", "联系作者", "查看并复制作者邮箱", "bupt feedback", w.authorContact),
 		}}
-		v.rows = append(v.rows, navLink("access", navigation.AccountTitle, "学校登录、顶栏、公告和控制器设置", "bupt status", func() { a, _ := navigation.Find("access"); w.openArea(a) }))
 		return v
 	})
 }
@@ -51,13 +50,13 @@ func (w *workspace) lessonLink(l navigation.Lesson, offerTutorials bool) row {
 					}
 				}))
 			case "api":
-				lesson.rows = append(lesson.rows, navLink("try", "打开在线调试", "选择用途，输入自己的问题", "bupt api model", func() { w.chooseTrialModel(); w.current().area = "api" }))
+				lesson.rows = append(lesson.rows, navLink("try", "打开对话与调试", "进入对话台或切换向量、重排调试", "bupt api model", func() { w.openDirectChatTrial() }))
 			case "compute":
-				title := "开始申请实例"
+				title := "新建服务器"
 				if w.Cached {
-					title = "浏览已保存的模板"
+					title = "浏览机型与报价"
 				}
-				lesson.rows = append(lesson.rows, navLink("templates", title, "选择机器规格", "bupt compute catalog", func() { w.chooseTemplate(); w.current().area = "compute" }))
+				lesson.rows = append(lesson.rows, navLink("templates", title, "选择服务器机型与规格", "bupt compute catalog", func() { w.chooseTemplate(); w.current().area = "compute" }))
 			case "keys":
 				lesson.rows = append(lesson.rows, navLink("reference", "CLI 命令参考", "按命令浏览用法和参数", "bupt help --all", w.commandReference))
 			}

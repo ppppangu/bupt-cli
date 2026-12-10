@@ -138,7 +138,7 @@ func TestReallocateComputeExplainsPriceAndNextSSHStep(t *testing.T) {
 	for _, width := range []int{60, 80} {
 		screen.SetSize(width, 24)
 		w.draw()
-		if line := navLine(w, w.listTop); !strings.Contains(line, "算力未分配") {
+		if line := navLine(w, w.listTop); !strings.Contains(line, "已释放") {
 			t.Fatalf("allocation status hidden at %d columns: %q", width, line)
 		}
 	}
@@ -156,8 +156,8 @@ func TestReallocateComputeExplainsPriceAndNextSSHStep(t *testing.T) {
 	w.report.Instances[0] = instance
 	v := w.view(page)
 	firstIdx := actionFrom(v.rows, 0, 1)
-	if firstIdx < 0 || v.rows[firstIdx].title != "重新分配算力" ||
-		!strings.Contains(v.rows[firstIdx].detail, "分配后可启动并连接 SSH") || !strings.Contains(v.facts[0], "算力未分配") {
+	if firstIdx < 0 || v.rows[firstIdx].title != "重新分配算力并恢复" ||
+		!strings.Contains(v.rows[firstIdx].detail, "核价分配后可启动并连接 SSH") || !strings.Contains(v.facts[0], "已释放") {
 		t.Fatalf("instance detail does not show the first step: %+v", v)
 	}
 	click(t, w, "restore")
@@ -214,7 +214,7 @@ func TestCachedTemplateDirectoryNeverStartsCreation(t *testing.T) {
 	w.Cached = true
 	w.catalog()
 	waitFor(t, w, func() bool { return !w.current().loading })
-	if got := computeKeys(w.view(w.current()).rows); !slices.Equal(got, []string{"pool/P1", "spec/11", "pool/P2", "spec/22", "tools"}) {
+	if got := computeKeys(w.view(w.current()).rows); !slices.Equal(got, []string{"pool/P1", "spec/11", "pool/P2", "spec/22"}) {
 		t.Fatal(got)
 	}
 	click(t, w, "spec/22")
@@ -319,7 +319,7 @@ func TestFirstInstanceFromKeyboardKeepsTemplateAndPreviewsBeforeCreating(t *test
 	press(tcell.KeyEnter) // Third Enter opens the naming field's page.
 	waitFor(t, w, func() bool { return !w.current().loading })
 	v = w.view(w.current())
-	if w.current().title != "创建实例" || w.current().key != "name" || !strings.Contains(strings.Join(v.facts, "\n"), "2 核") {
+	if w.current().title != "新建服务器" || w.current().key != "name" || !strings.Contains(strings.Join(v.facts, "\n"), "2 核") {
 		t.Fatal(v)
 	}
 	fields := computeKeys(v.rows)
@@ -362,7 +362,7 @@ func TestFirstInstanceFromKeyboardKeepsTemplateAndPreviewsBeforeCreating(t *test
 	}
 	w.move(slices.Index(computeKeys(v.rows), "submit"))
 	press(tcell.KeyRight)
-	if writes != 0 || w.current().title != "确认创建实例" {
+	if writes != 0 || w.current().title != "确认新建服务器" {
 		t.Fatal("right submitted or navigated")
 	}
 }
@@ -600,7 +600,7 @@ func TestUploadRunAndReadOutputOnSelectedInstance(t *testing.T) {
 	click(t, w, "101")
 	origin := w.current()
 	click(t, w, "upload")
-	if target, _ := objectRow(t, w, "8"); !strings.Contains(target.detail, "作业节点") {
+	if target, _ := objectRow(t, w, "8"); !strings.Contains(target.detail, "任务节点") {
 		t.Fatal(target)
 	}
 	click(t, w, "8")

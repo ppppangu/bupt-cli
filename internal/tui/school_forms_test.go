@@ -17,8 +17,8 @@ func TestInstanceTransferAsksForSourceThenDestination(t *testing.T) {
 		upload                   bool
 		source, dest, title, cmd string
 	}{
-		{true, "./my data", "work/data", "本机源文件", "bupt cp --node 10 -- './my data' 9:work/data"},
-		{false, "work/data", "./my data", "实例源文件", "bupt cp --node 10 -- 9:work/data './my data'"},
+		{true, "./my data", "work/data", "本机源文件路径", "bupt cp --node 10 -- './my data' 9:work/data"},
+		{false, "work/data", "./my data", "服务器源文件路径", "bupt cp --node 10 -- 9:work/data './my data'"},
 	} {
 		w := fixtureWorkspace(t, &fixtureBackend{})
 		w.copyForm("9", "10", tc.upload, nil)

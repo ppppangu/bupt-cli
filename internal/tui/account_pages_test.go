@@ -39,12 +39,8 @@ func TestLoginRefreshesMetadataOnExamplesAndTrialPages(t *testing.T) {
 			w.startAccountView()
 			stream := b.stream(t, true)
 			click(t, w, tc.entry)
-			if tc.entry == "trial" {
-				waitFor(t, w, func() bool { return !w.current().loading })
-				click(t, w, "chat")
-			}
 			p := w.current()
-			waitFor(t, w, func() bool { return !p.loading })
+			waitFor(t, w, func() bool { return !p.loading && (tc.entry != "trial" || p.custom != nil) })
 			if !p.blockedByLogin || p.problem != "" {
 				t.Fatal("partial metadata did not register a recoverable rejection")
 			}

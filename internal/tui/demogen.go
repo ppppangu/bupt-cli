@@ -309,16 +309,10 @@ func GenerateDemoFrames(dir string) error {
 	if e := j.key(tcell.KeyEscape, "back-to-api"); e != nil {
 		return e
 	}
-	if e := j.click("trial"); e != nil { // 在线调试
+	if e := j.click("trial"); e != nil { // 对话与调试（直达流式聊天台）
 		return e
 	}
-	if e := j.frame("trial-tasks"); e != nil {
-		return e
-	}
-	if e := j.key(tcell.KeyEnter, "model-picker"); e != nil { // 对话 selected → pick chat model
-		return e
-	}
-	if e := j.key(tcell.KeyEnter, "chat-workbench"); e != nil { // first healthy chat model
+	if e := j.frame("chat-workbench"); e != nil {
 		return e
 	}
 	if e := j.key(tcell.KeyEscape, "browse-mode"); e != nil { // switch to shortcut bar
@@ -358,22 +352,19 @@ func GenerateDemoFrames(dir string) error {
 	if e := j.frame("compute-home"); e != nil {
 		return e
 	}
-	if e := j.runeKey('3', "resources-tab"); e != nil { // tab 3 → 存储与资源
+	if e := j.runeKey(']', "jobs-subtab"); e != nil { // 后台任务
 		return e
 	}
-	if e := j.click("catalog"); e != nil { // 资源与价格
+	if e := j.runeKey(']', "catalog"); e != nil { // 机型与报价
 		return e
 	}
-	if e := j.frame("catalog"); e != nil {
+	if e := j.runeKey('[', "back-to-jobs"); e != nil {
 		return e
 	}
-	if e := j.key(tcell.KeyEscape, "back-to-resources"); e != nil {
+	if e := j.runeKey('[', "back-to-compute"); e != nil { // 我的服务器
 		return e
 	}
-	if e := j.runeKey('2', "back-to-compute"); e != nil { // tab 2 → 实例与作业
-		return e
-	}
-	if e := j.runeKey('n', "pick-template"); e != nil { // shortcut n → 创建实例
+	if e := j.runeKey('n', "pick-template"); e != nil { // shortcut n → 新建服务器
 		return e
 	}
 	if e := j.key(tcell.KeyEnter, "create-form"); e != nil { // first template

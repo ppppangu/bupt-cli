@@ -117,7 +117,7 @@ func TestNavigationPreviewsThenSubmitsOnceByStableID(t *testing.T) {
 		t.Fatal(f.observed())
 	}
 	w.back()
-	if w.current().title != "启动实例" {
+	if w.current().title != "启动服务器" {
 		t.Fatal(w.current().title)
 	}
 	click(t, w, "preview")
@@ -164,7 +164,7 @@ func TestCachedBrowsingAndCancelOfSlowList(t *testing.T) {
 	w.Cached = true
 	w.refreshStatus(true)
 	waitFor(t, w, func() bool { return !w.refreshing })
-	w.switchTab(tabResources)
+	w.switchTab(tabStorage)
 	click(t, w, "stores")
 	if w.current().problem == "" || len(f.observed()) != 1 {
 		t.Fatal(f.observed())
@@ -183,7 +183,7 @@ func TestCachedBrowsingAndCancelOfSlowList(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("leaving a page did not cancel its fetch")
 	}
-	if w.current().title != "存储与资源" || w.current().key != "stores" {
+	if w.current().title != "存储资源" || w.current().key != "stores" {
 		t.Fatal(w.current().title, w.current().key)
 	}
 }
@@ -325,54 +325,58 @@ func TestPlannedNavigationTreeThroughTabShell(t *testing.T) {
 	for _, width := range []int{60, 80, 120} {
 		w.screen.(tcell.SimulationScreen).SetSize(width, 24)
 		navType(w, "1")
-		check("", "在线调试", "模型与价格", "在我的程序中调用", "API 密钥", "排行榜")
+		check("", "对话与调试", "模型与价格", "接入代码", "API 密钥", "使用排行榜")
 		navType(w, "2")
 		if _, ok := objectRow(t, w, "101"); !ok {
-			t.Fatal("tab 2 did not land directly on instances")
+			t.Fatal("tab 2 did not land directly on servers")
 		}
 		navType(w, "]")
 		if w.current().command != "bupt compute job ls --filter kind=job" {
-			t.Fatalf("] did not switch to background jobs: %q", w.current().command)
+			t.Fatalf("] did not switch to background tasks: %q", w.current().command)
 		}
-		navType(w, "[")
-		navType(w, "3")
-		if _, ok := objectRow(t, w, "catalog"); !ok {
-			t.Fatal("tab 3 missing flat catalog")
-		}
-		if _, ok := objectRow(t, w, "stores"); !ok {
-			t.Fatal("tab 3 missing flat persistent storage")
-		}
-		if _, ok := objectRow(t, w, "group/more"); !ok {
-			t.Fatal("tab 3 missing folded more compute tools")
-		}
-		click(t, w, "catalog")
-		waitFor(t, w, func() bool { return !w.current().loading })
+		navType(w, "]")
+		waitFor(t, w, func() bool { _, ok := objectRow(t, w, "spec/7"); return ok })
 		w.draw()
 		if w.current().key != "spec/7" {
-			t.Fatal("utility link displaced the selected resource")
+			t.Fatalf("catalog sub-tab did not focus spec/7: %q", w.current().key)
 		}
-		navPress(w, tcell.KeyEscape)
+		navType(w, "]")
+		if _, ok := objectRow(t, w, "group/more"); !ok {
+			t.Fatal("quota sub-tab missing folded more compute services")
+		}
+		navType(w, "]")
+		navType(w, "3")
+		if _, ok := objectRow(t, w, "stores"); !ok {
+			t.Fatal("tab 3 missing persistent storage")
+		}
+		if _, ok := objectRow(t, w, "transfer"); !ok {
+			t.Fatal("tab 3 missing file transfer")
+		}
+		if _, ok := objectRow(t, w, "storage-quota"); !ok {
+			t.Fatal("tab 3 missing storage quota")
+		}
 		navType(w, "4")
 		usage := w.current()
 		waitFor(t, w, func() bool { return !usage.loading })
-		check("view/", "总览", "模型 API", "裸算力", "趋势", "明细")
-		navType(w, "[")
-		if _, ok := objectRow(t, w, "day/1"); !ok || w.current() != usage {
-			t.Fatal("details should be another view of the same workspace")
+		if v := w.view(usage); v.subTabs == nil || len(v.subTabs.items) != 3 {
+			t.Fatalf("billing sub-tab bar missing: %+v", v.subTabs)
+		}
+		navType(w, "]")
+		if _, ok := objectRow(t, w, "in"); !ok || w.current() != usage {
+			t.Fatal("model billing sub-tab missing trend data")
+		}
+		if _, ok := objectRow(t, w, "day/1"); !ok {
+			t.Fatal("model billing sub-tab missing daily breakdown")
 		}
 		navType(w, "[")
-		if _, ok := objectRow(t, w, "in"); !ok {
-			t.Fatal("[ sub-view switch missing trend data")
-		}
-		click(t, w, "view/overview")
 		navType(w, "5")
 		if w.current().title != navigation.AccountTitle {
 			t.Fatalf("tab 5 did not open account: %q", w.current().title)
 		}
 		click(t, w, "help-home")
-		check("", "反馈问题", "使用帮助", "运行诊断", "联系作者", "账户及相关设置")
+		check("", "反馈问题", "使用帮助", "运行诊断", "联系作者")
 		click(t, w, "usage-help")
-		check("", "快捷键说明", "API 使用文档", "申请第一台实例并运行程序")
+		check("", "快捷键说明", "大模型 API 指南", "开卡与运行任务")
 		click(t, w, "keys")
 		click(t, w, "tutorials")
 		if _, ok := objectRow(t, w, "compute"); !ok {

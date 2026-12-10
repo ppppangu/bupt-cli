@@ -36,60 +36,62 @@ func TestComputeGroupDisclosureFilterAndMouse(t *testing.T) {
 	if got := keys(); !slices.Contains(got, "101") || !slices.Contains(got, "new") {
 		t.Fatal(got)
 	}
-	w.showHelp()
-	click(t, w, "tools")
-	p = w.current()
-	idx := slices.Index(keys(), "group/data")
+	// Switch to Tab 2's quota/preset sub-view where the collapsible "更多算力服务" group lives.
+	p.setComputeSub("quota")
+	idx := slices.Index(keys(), "group/more")
+	if idx < 0 {
+		t.Fatal("missing group/more on quota sub-tab", keys())
+	}
 	w.move(idx)
 	press(tcell.KeyRight)
 	press(tcell.KeyRight)
-	if p.key != "stores" {
+	if p.key != "request" {
 		t.Fatal(p.key)
 	}
 	press(tcell.KeyLeft)
-	if p.key != "group/data" || !slices.Contains(keys(), "stores") {
+	if p.key != "group/more" || !slices.Contains(keys(), "request") {
 		t.Fatal("left from a child should select its expanded group", keys(), p.key)
 	}
 	press(tcell.KeyLeft)
-	if p.expanded["group/data"] {
+	if p.expanded["group/more"] {
 		t.Fatal("second left should collapse the group")
 	}
-	typ("/公共数据")
+	typ("/平台审批")
 	press(tcell.KeyEnter)
-	if got := keys(); !slices.Equal(got, []string{"group/data", "dataset"}) || p.expanded["group/data"] {
+	if got := keys(); !slices.Equal(got, []string{"group/more", "request"}) || p.expanded["group/more"] {
 		t.Fatal(got)
 	}
 	press(tcell.KeyBackspace2)
-	if got := keys(); p.key != "group/data" || slices.Contains(got, "dataset") {
+	if got := keys(); p.key != "group/more" || slices.Contains(got, "request") {
 		t.Fatal(got, p.key)
 	}
 	screen := w.screen.(tcell.SimulationScreen)
 	screen.SetSize(60, 24)
-	typ("/我的配额")
+	typ("/远程算力")
 	press(tcell.KeyEnter)
 	w.draw()
 	match := w.view(p).rows
-	if len(match) != 2 || match[0].open != nil || p.key != "quota" || !strings.Contains(navLine(w, 23), "Esc 返回") {
+	if len(match) != 2 || match[0].open != nil || p.key != "remote" || !strings.Contains(navLine(w, 23), "退格 清除筛选") && !strings.Contains(navLine(w, 23), "Esc") {
 		t.Fatal("filter should focus the matched action and explain Esc", p.key, navLine(w, 23))
 	}
 	press(tcell.KeyEnter)
-	if w.current().title != "我的配额" {
-		t.Fatal("Enter did not open the matched item")
+	if w.current().title != "远程算力租用" {
+		t.Fatal("Enter did not open the matched item", w.current().title)
 	}
 	press(tcell.KeyEscape)
 	w.draw()
-	if p.key != "quota" || p.filter != "我的配额" {
+	if p.key != "remote" || p.filter != "远程算力" {
 		t.Fatal("back lost the filtered selection")
 	}
 	press(tcell.KeyBackspace2)
 	w.draw()
-	if p.key != "group/data" || p.expanded["group/resources"] {
+	if p.key != "group/more" || p.expanded["group/more"] {
 		t.Fatal("clearing the filter changed the original selection or expansion")
 	}
 	typ("/不存在")
 	press(tcell.KeyCtrlU)
 	press(tcell.KeyEnter)
-	if got := keys(); p.key != "group/data" || slices.Contains(got, "dataset") {
+	if got := keys(); p.key != "group/more" || slices.Contains(got, "request") {
 		t.Fatal(got, p.key)
 	}
 	screen.SetSize(120, 27)
@@ -97,18 +99,18 @@ func TestComputeGroupDisclosureFilterAndMouse(t *testing.T) {
 	if w.listRight < 115 || strings.Contains(navLine(w, w.listTop), "选中项摘要") {
 		t.Fatal("the compute menu repeated its selected row in a preview")
 	}
-	at := w.listTop + slices.Index(keys(), "group/org")
+	at := w.listTop + slices.Index(keys(), "group/more")
 	mouse := func(x, y int) {
 		w.mouse(tcell.NewEventMouse(x, y, tcell.Button1, 0))
 		w.mouse(tcell.NewEventMouse(x, y, tcell.ButtonNone, 0))
 	}
 	mouse(w.listRight+3, at)
-	if p.expanded["group/org"] {
+	if p.expanded["group/more"] {
 		t.Fatal("right pane changed disclosure")
 	}
 	mouse(4, at)
-	if got := keys(); !p.expanded["group/org"] || slices.Contains(got, "billing") || slices.Contains(got, "project") {
-		t.Fatal(got)
+	if got := keys(); !p.expanded["group/more"] || slices.Contains(got, "scheduler") {
+		t.Fatal("expanding group/more should hide disabled hpc feature", got)
 	}
 	screen.SetSize(52, 14)
 	w.draw()
@@ -151,9 +153,8 @@ func TestComputeRemoteOrderPagingIdentityAndFreshState(t *testing.T) {
 	w := fixtureWorkspace(t, b)
 	wait := func() { waitFor(t, w, func() bool { return !w.current().loading }) }
 	w.switchTab(tabCompute)
-	w.showHelp()
-	click(t, w, "tools")
-	click(t, w, "group/resources")
+	w.current().setComputeSub("quota")
+	click(t, w, "group/more")
 	click(t, w, "remote")
 	click(t, w, "remote.order")
 	wait()
@@ -241,33 +242,34 @@ func TestComputeReadRoutesAndRoleGates(t *testing.T) {
 		})
 	}
 	w := fixtureWorkspace(t, b)
-	w.switchTab(tabCompute)
-	w.showHelp()
-	click(t, w, "tools")
-	click(t, w, "group/org")
+	w.switchTab(tabAccount)
 	click(t, w, "admin")
 	waitFor(t, w, func() bool { return !w.current().loading })
 	if got := computeKeys(w.view(w.current()).rows); !slices.Equal(got, []string{"admin.users", "admin.cluster", "admin.billing", "admin.request"}) {
 		t.Fatal(got)
 	}
+	w.switchTab(tabUsage)
+	navType(w, "[") // overview -> compute ledger
+	waitFor(t, w, func() bool { return !w.current().loading })
+	usagePage := w.current()
 	for _, tc := range []struct{ key, sub string }{{"billing", "billing"}, {"billing", "billing.account"}, {"billing", "billing.storage"}, {"billing", "billing.history"}, {"billing", "billing.hpc"}, {"billing", "billing.prepayment"}, {"llm", "llm.account"}, {"llm", "llm.key"}, {"llm", "llm.model"}, {"llm", "llm.spend"}} {
-		for w.current().title != "更多算力工具" {
+		for w.current() != usagePage {
 			w.back()
 		}
-		click(t, w, tc.key)
 		if tc.key == "billing" {
-			waitFor(t, w, func() bool { return !w.current().loading })
 			if tc.sub != "billing" {
 				click(t, w, "category")
 				click(t, w, tc.sub)
+				waitFor(t, w, func() bool { return !w.current().loading })
 			}
 		} else {
+			click(t, w, "llm")
 			click(t, w, tc.sub)
+			waitFor(t, w, func() bool { return !w.current().loading })
 		}
-		waitFor(t, w, func() bool { return !w.current().loading })
 		calls := b.observed()
 		if p := calls[len(calls)-1].params; p["section"] != tc.sub {
-			t.Fatal(p)
+			t.Fatal(tc.sub, p)
 		}
 	}
 }

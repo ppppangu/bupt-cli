@@ -11,10 +11,27 @@ import (
 	"bupt.local/cli/internal/platform"
 )
 
+func formatByteSize(bytes int64) string {
+	if bytes < 0 {
+		return "—"
+	}
+	const unit = 1024
+	if bytes < unit {
+		return fmt.Sprintf("%d B", bytes)
+	}
+	div, exp := int64(unit), 0
+	for n := bytes / unit; n >= unit && exp < 3; n /= unit {
+		div *= unit
+		exp++
+	}
+	units := []string{"KiB", "MiB", "GiB", "TiB"}
+	return fmt.Sprintf("%.1f %s", float64(bytes)/float64(div), units[exp])
+}
+
 func (w *workspace) files() content {
 	return content{rows: []row{
-		navLink("stores", "平台持久存储", "把文件保存到学校存储空间", "bupt compute storage stores", w.stores),
-		navLink("transfer", "实例文件传输", "在本机和实例之间上传或下载文件", "bupt cp --help", w.transferTargets),
+		navLink("stores", "持久存储（网盘）", "把数据集和权重保存到学校持久存储空间", "bupt compute storage stores", w.stores),
+		navLink("transfer", "服务器传文件", "在本机和运行中服务器之间上传或下载文件", "bupt cp --help", w.transferTargets),
 	}}
 }
 func (w *workspace) invalidateStorage() {
@@ -27,7 +44,7 @@ func (w *workspace) invalidateStorage() {
 
 func (w *workspace) stores() { w.projectStores("") }
 func (w *workspace) projectStores(group domain.ID) {
-	title := "存储空间"
+	title := "持久存储（网盘）"
 	if group != "" {
 		title = "项目存储 · " + string(group)
 	}
@@ -88,7 +105,7 @@ func (w *workspace) directory(dir platform.StoragePath, title string) {
 				v.rows = append(v.rows, navLink(f.Name, f.Name+"/", "目录", cmdline(storageCommand("ls", child, child.Path)...), func() { w.directory(child, f.Name) }))
 				continue
 			}
-			size := fmt.Sprintf("%d B", f.Size)
+			size := formatByteSize(f.Size)
 			if f.Modified != "" {
 				size += " · " + computeTime(f.Modified)
 			}
@@ -99,6 +116,7 @@ func (w *workspace) directory(dir platform.StoragePath, title string) {
 		}
 		if !w.Cached {
 			v.rows = append(v.rows,
+				sectionHeader("dir-actions", "目录操作"),
 				link("action/mkdir", "新建目录…", "在当前目录中创建子目录", cmdline(storageCommand("mkdir", dir)...), func() { w.createDirectory(dir) }),
 				link("action/push", "上传文件…", "选择本地文件和目标文件名", cmdline(storageCommand("push", dir)...), func() { w.uploadFile(dir) }),
 			)
@@ -113,12 +131,12 @@ func (w *workspace) directory(dir platform.StoragePath, title string) {
 func (w *workspace) fileDetails(location platform.StoragePath, f platform.File) {
 	cmd := cmdline(storageCommand("pull", location, location.Path, "LOCAL")...)
 	show := func(f platform.File) content {
-		c := content{facts: []string{location.Store + " / " + location.Path, fmt.Sprintf("大小　%d B", f.Size)}}
+		c := content{facts: []string{location.Store + " / " + location.Path, "大小  " + formatByteSize(f.Size)}}
 		if f.Modified != "" {
-			c.facts = append(c.facts, "修改时间　"+computeTime(f.Modified))
+			c.facts = append(c.facts, "修改时间  "+computeTime(f.Modified))
 		}
 		if !w.Cached {
-			c.rows = append(c.rows, link("get", "下载到本机…", "指定本地文件路径", cmd, func() {
+			c.rows = append(c.rows, link("get", "下载到本机…", "指定本地保存路径", cmd, func() {
 				w.edit("本地目标文件", f.Name, func(dest string) error {
 					if strings.TrimSpace(dest) == "" || dest == "-" {
 						return fmt.Errorf("请输入文件路径")
@@ -184,8 +202,8 @@ func (w *workspace) storageActions(location platform.StoragePath) []row {
 }
 
 func (w *workspace) transferTargets() {
-	w.local("实例文件传输", "bupt cp --help", func() content {
-		v := content{empty: "暂无就绪的 SSH 路由。启动实例并准备 SSH 后可传输文件。"}
+	w.local("服务器传文件", "bupt cp --help", func() content {
+		v := content{empty: "当前没有可连接的运行中服务器。在「2 算力服务器」启动并准备好 SSH 后即可传文件。"}
 		for _, route := range w.report.Routes {
 			if route.State != "ready" {
 				continue
@@ -193,10 +211,10 @@ func (w *workspace) transferTargets() {
 			id := string(route.InstanceID)
 			node := string(route.NodeID)
 			v.rows = append(v.rows, navLink(id+"/"+node, route.Name, "节点 "+node+" · "+label(route.Kind), cmdline("cp", "--node", node, "LOCAL", id+":PATH"), func() {
-				w.local(route.Name, "bupt cp --help", func() content {
+				w.local(route.Name+" · 传文件", "bupt cp --help", func() content {
 					return content{rows: []row{
-						link("push", "上传文件", "本机 → 实例", cmdline("cp", "--node", node, "LOCAL", id+":PATH"), func() { w.copyForm(id, node, true, nil) }),
-						link("pull", "下载文件", "实例 → 本机", cmdline("cp", "--node", node, id+":PATH", "LOCAL"), func() { w.copyForm(id, node, false, nil) }),
+						link("push", "上传文件到服务器", "本机 → 服务器", cmdline("cp", "--node", node, "LOCAL", id+":PATH"), func() { w.copyForm(id, node, true, nil) }),
+						link("pull", "从服务器下载文件", "服务器 → 本机", cmdline("cp", "--node", node, id+":PATH", "LOCAL"), func() { w.copyForm(id, node, false, nil) }),
 					}}
 				})
 			}))
@@ -207,7 +225,7 @@ func (w *workspace) transferTargets() {
 func (w *workspace) uploadToInstance(i domain.Instance) {
 	origin := w.current()
 	options := func() content {
-		v := content{empty: "当前没有就绪节点，请返回实例页准备 SSH。"}
+		v := content{empty: "当前没有就绪节点，请返回服务器详情准备 SSH。"}
 		current, ok := w.instance(i.ID)
 		if !ok || w.Cached {
 			return v
@@ -227,7 +245,7 @@ func (w *workspace) uploadToInstance(i domain.Instance) {
 			}
 			detail := "SSH 就绪"
 			if run != nil && run.NodeID == n.ID {
-				detail += " · 本次作业节点"
+				detail += " · 本次任务节点"
 			}
 			v.rows = append(v.rows, link(string(n.ID), name, detail, "", func() {
 				w.copyForm(string(i.ID), string(n.ID), true, func(dest string) {
@@ -241,7 +259,7 @@ func (w *workspace) uploadToInstance(i domain.Instance) {
 		choices.rows[0].open()
 		return
 	}
-	w.local("选择接收代码的节点", "bupt cp --help", options)
+	w.local("选择接收文件的节点", "bupt cp --help", options)
 	if run := w.instanceRun(i); run != nil && run.NodeID != "" {
 		w.current().key = string(run.NodeID)
 	}
@@ -263,13 +281,13 @@ func (w *workspace) uploadedToInstance(origin *page, instance, node domain.ID, n
 	run := w.instanceRun(current)
 	switch {
 	case run != nil && run.NodeID != "" && run.NodeID != node:
-		w.notice += " · 后台作业使用节点 " + string(run.NodeID)
+		w.notice += " · 后台任务使用节点 " + string(run.NodeID)
 	case current.Managed && current.State == "running":
 		origin.key = "job"
-		w.notice += " · 可提交后台作业"
+		w.notice += " · 可直接提交后台任务"
 	case current.State == "running":
 		origin.key = "start"
-		w.notice += " · 设置运行期限后可提交作业"
+		w.notice += " · 设置运行期限后可提交任务"
 	}
 }
 
@@ -278,17 +296,17 @@ func (w *workspace) copyForm(id, node string, upload bool, after func(string)) {
 		w.notice = "当前为缓存浏览模式"
 		return
 	}
-	fromLabel, toLabel := "实例源文件", "本机目标文件"
+	fromLabel, toLabel := "服务器源文件路径", "本机保存路径"
 	if upload {
-		fromLabel, toLabel = "本机源文件", "实例目标文件"
+		fromLabel, toLabel = "本机源文件路径", "服务器目标路径"
 	}
 	w.edit(fromLabel, "", func(source string) error {
 		if source == "" || upload && source == "-" {
-			return fmt.Errorf("请填写%s路径", fromLabel)
+			return fmt.Errorf("请填写%s", fromLabel)
 		}
 		w.edit(toLabel, "", func(destination string) error {
 			if destination == "" || !upload && destination == "-" {
-				return fmt.Errorf("请填写%s路径", toLabel)
+				return fmt.Errorf("请填写%s", toLabel)
 			}
 			src, dst := id+":"+source, destination
 			if upload {

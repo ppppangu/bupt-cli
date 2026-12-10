@@ -284,12 +284,10 @@ func TestPlaygroundShortcutAndKeyCreationReturnToDraft(t *testing.T) {
 	}}
 	w := fixtureWorkspace(t, f)
 	click(t, w, "trial")
-	waitFor(t, w, func() bool { return !w.current().loading })
-	click(t, w, "chat")
 	p := w.current()
+	waitFor(t, w, func() bool { return !p.loading && p.custom != nil })
 	cw := p.custom.(*chatWorkbench)
 	navType(w, "我的草稿")
-	waitFor(t, w, func() bool { return !p.loading })
 	if ok, _ := cw.canSend(w); ok {
 		t.Fatal("send without key")
 	}

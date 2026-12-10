@@ -44,10 +44,10 @@ bupt api key
 
 {% tabs %}
 {% tab title="工作台" %}
-在 `bupt tui api` 中进入**「在线调试」→「对话」**：
-1. 选好刚才的模型和 Key，进入多轮对话界面；
+在 `bupt tui api` 中按 `d` 或进入**「对话与调试」**（直接进入首个可用对话模型的流式对话台）：
+1. 按 `Esc` 切到浏览态后可按 `m` 换模型、`k` 选刚才创建的 Key，再按 `i` 回到输入框；
 2. 在底部输入框输入 `GPU 和 CPU 有什么区别？`，按 `Enter` 发送（`Ctrl+J` 或 `Alt+Enter` 换行）；
-3. 上方会流式显示回答、耗时和网关返回的 Token 用量，按 `Esc` 可切到快捷栏换模型、换 Key 或导出代码。
+3. 上方会流式显示回答、耗时和网关返回的 Token 用量，按 `Esc` 后还可按 `g` 导出接入代码或按 `t` 切换向量/重排任务。
 
 ![在工作台选择模型与 Key 并查看回复和 Token 用量（演示数据）](../.gitbook/assets/tui-model.gif)
 
@@ -123,7 +123,7 @@ curl -sS --proto '=https' "https://myai.bupt.edu.cn/llm-gw/v1/chat/completions" 
 {% endtab %}
 {% endtabs %}
 
-> 如果不想安装 `openai` 包，可以运行 `bupt api model example MODEL_ID --text '你好' --format python` 生成只用 Python 标准库的脚本；在工作台「在线调试」结果页里选「生成调用代码」→ Python 标准库，按 `s` 也可以直接保存。
+> 如果不想安装 `openai` 包，可以运行 `bupt api model example MODEL_ID --text '你好' --format python` 生成只用 Python 标准库的脚本；在工作台按 `g` 进入**「接入代码」**选择 Python 标准库，按 `s` 也可以直接保存。
 
 ---
 

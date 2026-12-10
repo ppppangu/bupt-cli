@@ -63,30 +63,51 @@ func (w *workspace) staticMetric(key, name, amount string) []row {
 	return rows
 }
 
+func formatSecondsHuman(secs *big.Int) string {
+	if secs == nil || secs.Sign() <= 0 {
+		return "0 秒"
+	}
+	if !secs.IsInt64() {
+		return secs.String() + " 秒"
+	}
+	total := secs.Int64()
+	h := total / 3600
+	m := (total % 3600) / 60
+	s := total % 60
+	switch {
+	case h > 0 && m > 0:
+		return fmt.Sprintf("%d 小时 %d 分", h, m)
+	case h > 0:
+		return fmt.Sprintf("%d 小时", h)
+	case m > 0 && s > 0:
+		return fmt.Sprintf("%d 分 %d 秒", m, s)
+	case m > 0:
+		return fmt.Sprintf("%d 分钟", m)
+	default:
+		return fmt.Sprintf("%d 秒", s)
+	}
+}
+
 func (w *workspace) leaderboardPage() {
 	const cmd = "bupt api leaderboard"
 	tab := "models"
-	p := queryPage(w, "排行榜", cmd, "portal.read", map[string]any{"section": "leaderboard", "cached": w.Cached}, false, func(page domain.PortalContent[domain.PortalLeaderboard]) content {
+	tabs := []exampleChoice{{"models", "模型热度榜"}, {"users", "用户用量榜"}}
+	p := queryPage(w, "使用排行榜", cmd, "portal.read", map[string]any{"section": "leaderboard", "cached": w.Cached}, false, func(page domain.PortalContent[domain.PortalLeaderboard]) content {
 		d := page.Data
-		v := content{fullWidth: true, facts: portalNotes(page.PortalObservation)}
+		v := content{
+			fullWidth: true,
+			subTabs: &subTabBar{
+				items:    tabs,
+				active:   tab,
+				onSelect: func(id string) { tab = id },
+				right:    "[ / ] 切换",
+			},
+			facts: portalNotes(page.PortalObservation),
+		}
 		width := w.metricWidth()
 		if d.Days > 0 {
-			v.facts = append(v.facts, fmt.Sprintf("近 %d 天", d.Days))
+			v.facts = append(v.facts, fmt.Sprintf("统计周期：近 %d 天", d.Days))
 		}
-		v.facts = append(v.facts, subViewBanner([]exampleChoice{{"models", "模型使用热度"}, {"users", "用户用量榜"}}, tab))
-		current, other := "模型使用热度", "用户用量榜"
-		if tab == "users" {
-			current, other = other, current
-		}
-		change := link("tab", current+"  ·  切换到"+other, "", cmd, func() {
-			if tab == "models" {
-				tab = "users"
-			} else {
-				tab = "models"
-			}
-		})
-		change.verb = "切到" + other
-		v.rows = append(v.rows, change)
 		if tab == "models" {
 			v.rows = append(v.rows, row{key: "heading", title: metricLine(width, "名次  模型", "调用量占比")})
 			for i, r := range d.Models {
@@ -331,10 +352,10 @@ func (u *usageScreen) ledgerLoader() func(context.Context) (func() content, erro
 			details = append(details, undated...)
 		}
 		return func() content {
-			v := u.controls()
-			opts := []exampleChoice{{"billing", "实例费用"}, {"billing.storage", "存储费用"}, {"billing.account", "账户管理账单"}, {"billing.history", "账户流水"}}
+			v := content{fullWidth: true, subTabs: u.subTabs()}
+			opts := []exampleChoice{{"billing", "服务器费用"}, {"billing.storage", "存储详单"}, {"billing.account", "账户管理账单"}, {"billing.history", "账户流水"}}
 			if enabled, known := w.report.ComputeFeatures["hpc"]; !known || enabled {
-				opts = append(opts, exampleChoice{"billing.hpc", "调度账单"})
+				opts = append(opts, exampleChoice{"billing.hpc", "集群调度账单"})
 			}
 			if enabled, known := w.report.ComputeFeatures["prepayment"]; !known || enabled {
 				opts = append(opts, exampleChoice{"billing.prepayment", "预付费记录"})
@@ -345,15 +366,18 @@ func (u *usageScreen) ledgerLoader() func(context.Context) (func() content, erro
 					which = o.label
 				}
 			}
-			v.rows = append(v.rows, link("category", "账单类型  "+which, "", "", func() {
-				w.chooseExample("账单类型", opts, section, func(c exampleChoice) {
-					if u.section != c.id {
-						u.section = c.id
-						u.reload()
-					}
-				})
-			}))
-			v.facts = []string{fmt.Sprintf("%s 至 %s · %d 条%s", start, end, len(ledger.Items), which), "学校时区 " + window.Timezone}
+			v.rows = append(v.rows,
+				link("category", "账单类型  "+which, "切换服务器费用、存储详单或账户流水", "", func() {
+					w.chooseExample("账单类型", opts, section, func(c exampleChoice) {
+						if u.section != c.id {
+							u.section = c.id
+							u.reload()
+						}
+					})
+				}),
+				u.periodRow(),
+			)
+			v.facts = []string{fmt.Sprintf("%s 至 %s · %d 条%s · %s", start, end, len(ledger.Items), which, window.Timezone)}
 			if ledger.Code != "" {
 				v.facts = append(v.facts, "账单范围或金额待核查  "+ledger.Code)
 			}
@@ -361,56 +385,53 @@ func (u *usageScreen) ledgerLoader() func(context.Context) (func() content, erro
 				v.facts = append(v.facts, fmt.Sprintf("学校分页未读取完整，从第 %d 页待查", ledger.NextPage))
 			}
 			if instance != "" {
-				v.facts = append(v.facts, "实例 "+string(instance))
+				v.facts = append(v.facts, "筛选服务器 "+string(instance))
 			}
 			if missing > 0 {
 				v.facts = append(v.facts, fmt.Sprintf("另有 %d 条缺少结算日期，单列展示。", missing))
 			}
-			switch u.view {
-			case "trend":
-				if count > 0 && complete {
-					for _, d := range orderedKeys(totals) {
-						v.rows = append(v.rows, w.staticMetric("day/"+d, d, totals[d].FloatString(precision)+" 积分")...)
-					}
-				} else if count == 0 {
-					v.rows = append(v.rows, info("本期没有可用于趋势的已注明日期的账单", ""))
-				} else {
-					v.rows = append(v.rows, info("学校账单缺少完整的每日积分", ""))
+			if count > 0 && complete {
+				sum := new(big.Rat)
+				for _, d := range orderedKeys(totals) {
+					sum.Add(sum, totals[d])
 				}
-			case "detail":
-				v.facts = append(v.facts, "/ 筛选日期、实例名称或编号")
-				if len(details) == 0 {
-					v.rows = append(v.rows, info("本期没有账单记录", ""))
-				} else {
-					const pageSize = 10
-					lastPage := (len(details) - 1) / pageSize
-					u.billPage = min(max(0, u.billPage), lastPage)
-					page := u.billPage
-					v.rows = append(v.rows, info(fmt.Sprintf("账单明细 %d/%d", page+1, lastPage+1), ""))
-					if page > 0 {
-						v.rows = append(v.rows, link("bill-prev", "上一页账单", "", "", func() { u.turnBillPage(page-1, "上一页账单") }))
-					}
-					if page < lastPage {
-						v.rows = append(v.rows, link("bill-next", "下一页账单", "", "", func() { u.turnBillPage(page+1, "下一页账单") }))
-					}
-					v.rows = append(v.rows, details[page*pageSize:min(len(details), (page+1)*pageSize)]...)
+				v.rows = append(v.rows, w.staticMetric("total", "本期计量", sum.FloatString(precision)+" 积分")...)
+			}
+			if count > 0 && section == "billing" {
+				elapsed := "账单未提供完整时长"
+				if runtimeKnown {
+					elapsed = formatSecondsHuman(&runtimeSeconds)
 				}
-			default:
-				if count > 0 && complete {
-					sum := new(big.Rat)
-					for _, d := range orderedKeys(totals) {
-						sum.Add(sum, totals[d])
-					}
-					v.rows = append(v.rows, w.staticMetric("total", "本期计量", sum.FloatString(precision)+" 积分")...)
+				v.rows = append(v.rows, w.staticMetric("runtime", "已结算运行时长", elapsed)...)
+			}
+			v.rows = append(v.rows, sectionHeader("bill-records", "账单明细（/ 筛选）"))
+			if len(details) == 0 {
+				v.rows = append(v.rows, info("本期没有账单记录", ""))
+			} else {
+				const pageSize = 10
+				lastPage := (len(details) - 1) / pageSize
+				u.billPage = min(max(0, u.billPage), lastPage)
+				page := u.billPage
+				v.rows = append(v.rows, info(fmt.Sprintf("第 %d / %d 页", page+1, lastPage+1), ""))
+				if page > 0 {
+					v.rows = append(v.rows, link("bill-prev", "上一页账单", "", "", func() { u.turnBillPage(page-1, "上一页账单") }))
 				}
-				if count > 0 && section == "billing" {
-					elapsed := "账单未提供完整时长"
-					if runtimeKnown {
-						elapsed = runtimeSeconds.String() + " 秒"
-					}
-					v.rows = append(v.rows, w.staticMetric("runtime", "已结算的实例运行时长", elapsed)...)
+				if page < lastPage {
+					v.rows = append(v.rows, link("bill-next", "下一页账单", "", "", func() { u.turnBillPage(page+1, "下一页账单") }))
 				}
-				v.rows = append(v.rows, link("records", "查看这些账单的明细", "", "bupt compute usage", func() { u.selectView("detail") }))
+				v.rows = append(v.rows, details[page*pageSize:min(len(details), (page+1)*pageSize)]...)
+			}
+			if enabled, known := w.report.ComputeFeatures["aiModel"]; !known || enabled {
+				v.rows = append(v.rows, sectionHeader("bill-extra", "其他账目"), navLink("llm", "算力站独立模型账目", "算力站内模型单独计量", "bupt compute llm", func() {
+					list := func(key, title, cmd string) row {
+						return navLink(key, title, "", "bupt compute "+cmd, func() { w.computeList(key, title, cmd, 1) })
+					}
+					w.local("算力站独立模型账目", "bupt compute llm", func() content {
+						return content{rows: []row{
+							list("llm.account", "账户余额", "llm"), list("llm.model", "站内模型", "llm model"), list("llm.key", "站内调用密钥", "llm key"), list("llm.spend", "消费明细", "llm spend"),
+						}}
+					})
+				}))
 			}
 			return v
 		}, nil

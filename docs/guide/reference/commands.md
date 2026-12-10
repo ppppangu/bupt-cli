@@ -24,7 +24,7 @@
 
 | 命令 | 用途 |
 | --- | --- |
-| `bupt tui api` | 打开模型工作台（目录、Key、在线调试与代码生成） |
+| `bupt tui api` | 打开大模型 API 工作台（对话与调试、模型与价格、接入代码与 API 密钥） |
 | `bupt api model` / `bupt api model show MODEL_ID` | 查看模型列表、类型、上下文与单价 |
 | `bupt api guide` | 查看学校模型网关 Base URL |
 | `bupt api key create NAME --model MODEL_ID` | 创建限定模型范围的 API Key |

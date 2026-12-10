@@ -199,6 +199,8 @@ func (w *workspace) draw() {
 	s.HideCursor()
 	w.redrawAt = time.Time{}
 	w.listHeight = 0
+	w.subTabHits = nil
+	w.subTabY = -1
 	if cols < 28 || height < 10 {
 		put(s, 0, 0, cols, "请放大终端，q 退出", c.title)
 		s.Show()
@@ -232,6 +234,19 @@ func (w *workspace) draw() {
 		return
 	}
 	v := w.view(p)
+	if p.custom != nil {
+		p.custom.Draw(w, cols, height, c)
+		if front != p {
+			s.HideCursor()
+			w.drawOverlay(front, cols, height, c)
+			return
+		}
+		if w.input != nil {
+			w.drawPrompt(margin, width, height, c)
+		}
+		s.Show()
+		return
+	}
 	w.redrawAt = v.redrawAt
 	y := 4
 	bottom := height - 3
@@ -248,6 +263,13 @@ func (w *workspace) draw() {
 	if status != "" {
 		put(s, margin, y, width, status, c.warning)
 		y++
+	}
+	if v.subTabs != nil && len(v.subTabs.items) > 0 && y < bottom-1 {
+		w.drawSubTabBar(margin, y, width, v.subTabs, c)
+		y++
+		if len(v.facts) == 0 && bottom-y > 6 {
+			y++
+		}
 	}
 	for _, line := range v.facts {
 		if y >= bottom-2 {

@@ -67,7 +67,7 @@ bupt api model invoke EMBEDDING_ID --key KEY_ID \
 {% endtab %}
 {% endtabs %}
 
-在工作台 `bupt tui api` →「在线调试」中，对应任务为**「文本向量」**和**「语义相似度」**（每次调试表单支持 1–16 段非空文本）。
+在工作台 `bupt tui api` →「对话与调试」中，按 `Esc` 后按 `t` 即可切换到**「文本向量」**和**「语义相似度」**任务（每次调试表单支持 1–16 段非空文本）。
 
 ## 2. 候选重排（Rerank）
 

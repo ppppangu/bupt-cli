@@ -246,6 +246,7 @@ func (w *workspace) mouse(e *tcell.EventMouse) {
 	case buttons&tcell.WheelUp != 0:
 		w.travel(-1)
 	case pressed && !p.overlay && w.handleTabClick(x, y):
+	case pressed && !p.overlay && w.handleSubTabClick(x, y):
 	case pressed && w.listHeight > 0 && len(w.pages) > 1 && x >= 0 && x < 4 && (y == 0 && len(w.tabHits) == 0 || y == 1 && len(w.tabHits) > 0):
 		w.back()
 	case pressed && y >= w.listTop && y < w.listTop+w.listHeight && x >= w.listLeft && x < w.listRight:

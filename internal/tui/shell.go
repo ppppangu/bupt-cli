@@ -1,9 +1,12 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"slices"
+	"strings"
 
+	"bupt.local/cli/internal/domain"
 	"bupt.local/cli/internal/navigation"
 	"github.com/rivo/uniseg"
 )
@@ -11,7 +14,7 @@ import (
 const (
 	tabAPI = iota
 	tabCompute
-	tabResources
+	tabStorage
 	tabUsage
 	tabAccount
 )
@@ -32,18 +35,19 @@ type tabHit struct {
 }
 
 var computeSubViews = []exampleChoice{
-	{"instances", "我的实例"},
-	{"jobs", "后台作业"},
-	{"activity", "运行与回执"},
+	{"instances", "我的服务器"},
+	{"jobs", "后台任务"},
+	{"catalog", "机型与报价"},
+	{"quota", "配额与配置"},
 }
 
 func (w *workspace) initShell() {
 	w.tabs = []workspaceTab{
-		{id: "api", key: '1', label: "1 模型", compactLabel: "1模型", initRoot: w.newAPIRootPage},
-		{id: "compute", key: '2', label: "2 实例与作业", compactLabel: "2实例", initRoot: w.newComputeRootPage},
-		{id: "resources", key: '3', label: "3 存储与资源", compactLabel: "3资源", initRoot: w.newResourcesRootPage},
-		{id: "usage", key: '4', label: "4 账单", compactLabel: "4账单", initRoot: w.newUsageRootPage},
-		{id: "access", key: '5', label: "5 账户", compactLabel: "5账户", initRoot: w.newAccountRootPage},
+		{id: "api", key: '1', label: "1 " + navigation.APITitle, compactLabel: "1大模型", initRoot: w.newAPIRootPage},
+		{id: "compute", key: '2', label: "2 " + navigation.ComputeTitle, compactLabel: "2服务器", initRoot: w.newComputeRootPage},
+		{id: "files", key: '3', label: "3 " + navigation.StorageTitle, compactLabel: "3存储", initRoot: w.newStorageRootPage},
+		{id: "usage", key: '4', label: "4 " + navigation.BillingTitle, compactLabel: "4账单", initRoot: w.newUsageRootPage},
+		{id: "access", key: '5', label: "5 " + navigation.AccountTitle, compactLabel: "5账户", initRoot: w.newAccountRootPage},
 	}
 	w.activeTab = tabAPI
 	root := w.tabs[tabAPI].initRoot()
@@ -95,7 +99,7 @@ func (w *workspace) switchTab(idx int) {
 			w.loadPage(top)
 		}
 	}
-	if (tab.id == "compute" || tab.id == "resources") && !w.Cached && w.statusGeneration != 0 && (!w.hasReport || w.report.Source != "live") {
+	if (tab.id == "compute" || tab.id == "files") && !w.Cached && w.statusGeneration != 0 && (!w.hasReport || w.report.Source != "live") {
 		w.refreshStatus(false)
 	}
 }
@@ -117,13 +121,13 @@ func (w *workspace) tabIndexByID(id string) int {
 }
 
 // drawTabBar paints the persistent top workspace tabs on row 0 when the
-// terminal is wide enough (>=72 usable columns) and records mouse hitboxes.
+// terminal is wide enough (>=60 usable columns) and records mouse hitboxes.
 func (w *workspace) drawTabBar(margin, width int, c palette) bool {
 	w.tabHits = nil
-	if len(w.tabs) == 0 || width < 72 {
+	if len(w.tabs) == 0 || width < 60 {
 		return false
 	}
-	compact := width+2*margin < 100
+	compact := width+2*margin < 80
 	x := margin
 	for i, tab := range w.tabs {
 		text := " " + tab.label + " "
@@ -142,7 +146,7 @@ func (w *workspace) drawTabBar(margin, width int, c palette) bool {
 		w.tabHits = append(w.tabHits, tabHit{index: i, left: x, right: x + tw})
 		x += tw + 1
 	}
-	rightText := "Ctrl+K 跳转"
+	rightText := "Ctrl+K 搜索"
 	profile := w.profileLabel()
 	if !compact && profile != "" && x+2+uniseg.StringWidth(rightText+"  ·  "+profile) <= margin+width {
 		rightText = rightText + "  ·  " + profile
@@ -152,6 +156,50 @@ func (w *workspace) drawTabBar(margin, width int, c palette) bool {
 		put(w.screen, margin+width-rw, 0, rw, rightText, c.muted)
 	}
 	return true
+}
+
+func (w *workspace) drawSubTabBar(margin, y, width int, bar *subTabBar, c palette) {
+	w.subTabHits = nil
+	w.subTabY = y
+	x := margin
+	for _, item := range bar.items {
+		text := " " + item.label + " "
+		style := c.muted
+		if item.id == bar.active {
+			if w.NoColor {
+				text = "[" + item.label + "]"
+			}
+			style = c.selected
+		}
+		tw := uniseg.StringWidth(text)
+		if x+tw > margin+width {
+			break
+		}
+		put(w.screen, x, y, tw, text, style)
+		if bar.onSelect != nil {
+			w.subTabHits = append(w.subTabHits, subTabHit{id: item.id, left: x, right: x + tw, onSelect: bar.onSelect})
+		}
+		x += tw + 1
+	}
+	if bar.right != "" {
+		rw := uniseg.StringWidth(bar.right)
+		if x+1+rw <= margin+width {
+			put(w.screen, margin+width-rw, y, rw, bar.right, c.muted)
+		}
+	}
+}
+
+func (w *workspace) handleSubTabClick(x, y int) bool {
+	if y != w.subTabY {
+		return false
+	}
+	for _, hit := range w.subTabHits {
+		if x >= hit.left && x < hit.right {
+			hit.onSelect(hit.id)
+			return true
+		}
+	}
+	return false
 }
 
 func (w *workspace) profileLabel() string {
@@ -166,7 +214,7 @@ func (w *workspace) profileLabel() string {
 	return profile
 }
 
-// newAPIRootPage builds Tab 1 (模型 API).
+// newAPIRootPage builds Tab 1 (大模型 API).
 func (w *workspace) newAPIRootPage() *page {
 	return &page{
 		title:   navigation.APITitle,
@@ -175,31 +223,85 @@ func (w *workspace) newAPIRootPage() *page {
 		build: func() content {
 			return content{rows: []row{
 				sectionHeader("api-main", "模型与调用"),
-				withHotkey(navLink("trial", "在线调试", "对话流式调试、向量与重排序", "bupt help api model invoke --all", w.chooseTrialModel), 'd'),
-				withHotkey(navLink("model", "模型与价格", "按用途选模型，查看输入和输出单价", "bupt api model", func() { w.portalPage("model", "模型与价格", "bupt api model", nil) }), 'm'),
-				withHotkey(navLink("guide", "在我的程序中调用", "生成 Python 或 curl 代码", "bupt api guide", func() { w.integrationExamples(nil) }), 'g'),
-				sectionHeader("api-manage", "密钥与榜单"),
-				withHotkey(navLink("key", "API 密钥", "创建密钥、查看授权、启用或停用", "bupt api key", func() { w.portalPage("key", "API 密钥", "bupt api key", nil) }), 'a'),
-				navLink("leaderboard", "排行榜", "查看模型热度和用户用量榜", "bupt api leaderboard", w.leaderboardPage),
+				withHotkey(navLink("trial", "对话与调试", "直接进入对话台，可切换向量与重排序", "bupt help api model invoke --all", w.openDirectChatTrial), 'd'),
+				withHotkey(navLink("model", "模型与价格", "按用途查模型，看输入输出单价与上下文", "bupt api model", func() { w.portalPage("model", "模型与价格", "bupt api model", nil) }), 'm'),
+				withHotkey(navLink("guide", "接入代码", "查看 Base URL，生成 Python / curl 代码与配置", "bupt api guide", func() { w.integrationExamples(nil) }), 'g'),
+				sectionHeader("api-manage", "密钥与排行"),
+				withHotkey(navLink("key", "API 密钥", "创建、查看授权模型、启用或停用密钥", "bupt api key", func() { w.portalPage("key", "API 密钥", "bupt api key", nil) }), 'a'),
+				navLink("leaderboard", "使用排行榜", "查看模型热度榜与用户用量榜", "bupt api leaderboard", w.leaderboardPage),
 			}}
 		},
 	}
 }
 
-// newComputeRootPage builds Tab 2 (实例与作业) with flat sub-views:
-// 我的实例 | 后台作业 | 运行与回执.
+// newComputeRootPage builds Tab 2 (算力服务器) with a clickable top sub-tab bar:
+// 我的服务器 | 后台任务 | 机型与报价 | 配额与配置.
 func (w *workspace) newComputeRootPage() *page {
 	sub := "instances"
+	var catLoaded, catLoading bool
+	var catData domain.ResourceOverview
+	var catErr string
+	quotes := map[string]*instanceQuote{}
+	var focusedSpec string
+	var catCancel context.CancelFunc
+
+	cancelFocusedQuote := func() {
+		if q := quotes[focusedSpec]; q != nil {
+			select {
+			case <-q.ready:
+			default:
+				q.cancel()
+				delete(quotes, focusedSpec)
+			}
+		}
+	}
+
 	p := &page{
-		title:     "实例与作业",
+		title:     navigation.ComputeTitle,
 		area:      "compute",
 		command:   "bupt compute instance",
+		expanded:  map[string]bool{},
 		shortcuts: map[rune]string{'n': "new"},
 	}
+
+	loadCatalog := func(refresh bool) {
+		if catCancel != nil {
+			catCancel()
+		}
+		ctx, cancel := context.WithTimeout(w.ctx, w.Timeout)
+		catCancel = cancel
+		catLoading = true
+		catErr = ""
+		go func() {
+			defer cancel()
+			var res domain.ResourceOverview
+			params := map[string]any{"cached": w.Cached}
+			if refresh && !w.Cached {
+				params["refresh"] = true
+			}
+			err := w.Backend.Call(ctx, "resources.overview", params, &res)
+			if ctx.Err() != nil {
+				return
+			}
+			w.post(w.ctx, func() {
+				catLoading = false
+				if err != nil {
+					catErr = readProblem(err)
+					return
+				}
+				catData = res
+				catLoaded = true
+				catErr = ""
+			})
+		}()
+	}
+
 	setSub := func(id string) {
 		if sub == id {
 			return
 		}
+		cancelFocusedQuote()
+		focusedSpec = ""
 		sub = id
 		p.filter, p.key, p.scroll, p.focus, p.reading = "", "", 0, 0, false
 		switch id {
@@ -207,11 +309,38 @@ func (w *workspace) newComputeRootPage() *page {
 			p.command = "bupt compute instance"
 		case "jobs":
 			p.command = "bupt compute job ls --filter kind=job"
-		default:
-			p.command = "bupt compute job ls"
+		case "catalog":
+			p.command = "bupt compute catalog"
+			if !catLoaded && !catLoading {
+				loadCatalog(false)
+			}
+		case "quota":
+			p.command = "bupt compute quota"
+			w.refreshPresets()
 		}
 	}
+
 	p.setComputeSub = setSub
+	p.onLeave = cancelFocusedQuote
+	p.onFocus = func(key string) {
+		if sub != "catalog" || w.Cached || catData.CatalogSource != "live" {
+			return
+		}
+		id, ok := strings.CutPrefix(key, "spec/")
+		if !ok {
+			id = ""
+		}
+		if id == focusedSpec {
+			return
+		}
+		cancelFocusedQuote()
+		focusedSpec = id
+		if id != "" && quotes[id] == nil {
+			d := &draft{spec: domain.Spec{ID: domain.ID(id)}}
+			w.loadDraftQuote(d)
+			quotes[id] = d.quote
+		}
+	}
 	p.stepSubView = func(delta int) {
 		idx := slices.IndexFunc(computeSubViews, func(c exampleChoice) bool { return c.id == sub })
 		if idx < 0 {
@@ -220,45 +349,28 @@ func (w *workspace) newComputeRootPage() *page {
 		next := (idx + delta + len(computeSubViews)) % len(computeSubViews)
 		setSub(computeSubViews[next].id)
 	}
+
 	p.build = func() content {
 		var v content
+		rightHint := "[ / ] 切换"
+		if !w.Cached {
+			rightHint = "[ / ] 切换 · n 新建"
+		}
 		switch sub {
 		case "jobs":
 			v = w.jobsView()
-		case "activity":
-			v = w.work()
+		case "catalog":
+			v = w.computeCatalogView(catLoaded, catLoading, catErr, catData, quotes, func() { loadCatalog(true) })
+		case "quota":
+			v = w.computeQuotaPresetView()
 		default:
 			v = w.instances()
 		}
-		v.facts = append([]string{subViewBanner(computeSubViews, sub)}, v.facts...)
-		if sub != "instances" && !w.Cached {
-			v.rows = append(v.rows, navLink("new", "创建实例", "选择模板，核对资源和时限", "bupt compute catalog", w.chooseTemplate))
-		}
-		v.rows = append(v.rows, sectionHeader("compute-views", "切换视图（[ / ]）"))
-		for _, item := range computeSubViews {
-			title := item.label
-			detail := ""
-			switch item.id {
-			case "instances":
-				if w.report.SnapshotAvailable || w.report.Source == "live" {
-					detail = fmt.Sprintf("%d 台", len(w.report.Instances))
-				}
-			case "jobs":
-				jobs := 0
-				for _, r := range w.report.Runs {
-					if r.Kind == "job" {
-						jobs++
-					}
-				}
-				detail = fmt.Sprintf("%d 个", jobs)
-			case "activity":
-				detail = fmt.Sprintf("%d 条运行 · %d 待核对", len(w.report.Runs), w.report.PendingTasks)
-			}
-			if item.id == sub {
-				title += " · 当前"
-			}
-			id := item.id
-			v.rows = append(v.rows, link("sub/"+id, title, detail, "", func() { setSub(id) }))
+		v.subTabs = &subTabBar{
+			items:    computeSubViews,
+			active:   sub,
+			onSelect: setSub,
+			right:    rightHint,
 		}
 		return v
 	}
@@ -266,7 +378,8 @@ func (w *workspace) newComputeRootPage() *page {
 }
 
 func (w *workspace) jobsView() content {
-	v := content{empty: "当前没有托管后台作业。可在运行中实例按 t 提交作业。"}
+	v := content{empty: "当前没有后台任务。可在运行中的服务器详情按 t 提交后台任务。"}
+	var jobRows []row
 	for _, r := range newestFirst(w.report.Runs) {
 		if r.Kind != "job" {
 			continue
@@ -279,48 +392,137 @@ func (w *workspace) jobsView() content {
 		if r.ExitCode != nil {
 			detail += fmt.Sprintf(" · 退出码 %d", *r.ExitCode)
 		}
-		v.rows = append(v.rows, navLink(r.ID, name, detail, cmdline("compute", "job", "show", r.ID), func() { w.runPage(r.ID) }))
+		jobRows = append(jobRows, navLink(r.ID, name, detail, cmdline("compute", "job", "show", r.ID), func() { w.runPage(r.ID) }))
+	}
+	if len(jobRows) > 0 {
+		v.rows = append(v.rows, sectionHeader("jobs-list", fmt.Sprintf("后台任务（%d）", len(jobRows))))
+		v.rows = append(v.rows, jobRows...)
+	} else {
+		v.facts = append(v.facts, v.empty)
+	}
+	v.rows = append(v.rows,
+		sectionHeader("jobs-records", "审批与执行记录"),
+		navLink("runs", "全部运行周期", fmt.Sprintf("%d 条 · 服务器生命周期与后台任务", len(w.report.Runs)), "bupt compute job ls", func() { w.runsPage("", false) }),
+		navLink("tasks", "平台操作记录", fmt.Sprintf("%d 个待确认 · 申请、启动与释放回执", w.report.PendingTasks), "bupt compute task ls", w.tasks),
+		navLink("audit", "控制器事件日志", "按时间排查本地或远程控制器记录", "bupt compute audit ls", w.audit),
+	)
+	if !w.Cached {
+		v.rows = append(v.rows, navLink("new", "新建服务器", "选机型镜像，核对日价与到期动作", "bupt compute catalog", w.chooseTemplate))
 	}
 	return v
 }
 
-// newResourcesRootPage builds Tab 3 (存储与资源) with high-frequency items flat
-// and low-frequency tools folded into 「更多算力工具」.
-func (w *workspace) newResourcesRootPage() *page {
-	p := &page{
-		title:     "存储与资源",
-		area:      "resources",
-		command:   "bupt compute catalog",
-		expanded:  map[string]bool{},
-		shortcuts: map[rune]string{'n': "new"},
+func (w *workspace) computeCatalogView(loaded, loading bool, errMsg string, result domain.ResourceOverview, quotes map[string]*instanceQuote, reload func()) content {
+	if loading && !loaded {
+		return content{facts: []string{"正在读取可用机型与报价…"}}
 	}
-	p.build = func() content {
-		v := content{empty: "未找到匹配项，按退格清除筛选。"}
-		v.rows = append(v.rows,
-			sectionHeader("res-catalog", "资源与模板"),
-			navLink("catalog", "资源与价格", "查看可用规格、实时估价与创建", "bupt compute catalog", w.catalog),
-			navLink("quota", "我的配额", "查看算力与存储上限，申请调整额度", "bupt compute quota", w.quotas),
-			navLink("presets", "资源预设", fmt.Sprintf("%d 个 · 默认 %s", len(w.Config.Presets), label(w.Config.DefaultPreset)), "bupt compute preset ls", w.presets),
-		)
-		if !w.Cached {
-			v.rows = append(v.rows, navLink("new", "创建实例", "选用模板镜像，核对规格、价格与期限", "bupt compute catalog", w.chooseTemplate))
-		}
-		v.rows = append(v.rows,
-			sectionHeader("res-storage", "存储与文件"),
-			navLink("stores", "平台持久存储", "浏览学校存储空间，上传或下载文件", "bupt compute storage stores", w.stores),
-			navLink("transfer", "实例文件传输", "在本机和运行中实例之间上传或下载", "bupt cp --help", w.transferTargets),
-		)
-		if enabled, known := w.report.ComputeFeatures["dataset"]; !known || enabled {
-			detail := "学校发布的公共数据集"
-			if !known {
-				detail += " · 开放状态待核验"
-			}
-			v.rows = append(v.rows, navLink("dataset", "公共数据集", detail, "bupt compute dataset", func() { w.computeList("dataset", "公共数据集", "dataset", 1) }))
-		}
-		v.groups = w.moreComputeGroups()
+	if errMsg != "" && !loaded {
+		v := content{facts: []string{errMsg}}
+		v.rows = append(v.rows, link("retry-cat", "重新读取机型目录", "从学校平台查询可用机型", "bupt compute catalog", reload))
 		return v
 	}
-	return p
+	v := content{empty: "当前账号暂无可见机型。", facts: slices.Clone(result.Warnings)}
+	online := !w.Cached && result.CatalogSource == "live"
+	if result.CatalogSource == "unavailable" {
+		v.empty = "暂无可用机型目录，请先登录学校账号。"
+	} else if !online && loaded {
+		v.facts = append(v.facts, "缓存目录 · 实时报价与新建服务器需在线读取")
+	} else if online {
+		v.facts = append(v.facts, "移动光标自动查询默认日价，回车查看详情或直接新建服务器")
+	}
+	for _, pool := range result.Pools {
+		if len(pool.Templates) > 0 {
+			v.rows = append(v.rows, sectionHeader("pool/"+pool.ID, pool.Name))
+		}
+		for _, t := range pool.Templates {
+			tmpl := t
+			poolName := pool.Name
+			name := strings.TrimSpace(tmpl.Name + " " + tmpl.Version)
+			summary := resourceSummary(tmpl.Resources)
+			if q := quotes[string(tmpl.ID)]; q != nil {
+				summary = strings.TrimSpace(q.label() + " · " + summary)
+			}
+			cmd := cmdline("compute", "catalog", "show", string(tmpl.ID))
+			r := navLink("spec/"+string(tmpl.ID), name, summary, cmd, func() {
+				if !online {
+					w.textPage(name, cmd, strings.Join([]string{poolName, name, summary, "模板 ID " + string(tmpl.ID)}, "\n"))
+					return
+				}
+				w.specPage(domain.Spec{ID: tmpl.ID, Name: tmpl.Name, Version: tmpl.Version})
+			})
+			v.rows = append(v.rows, r)
+		}
+	}
+	if !w.Cached {
+		v.rows = append(v.rows, link("refresh-cat", "刷新机型与报价", "重新拉取学校最新机型目录", "bupt compute catalog", reload))
+	}
+	return v
+}
+
+func (w *workspace) computeQuotaPresetView() content {
+	v := content{empty: "暂无配额与常用配置。"}
+	v.rows = append(v.rows, sectionHeader("quota-sec", "算力配额（已用 / 上限）"))
+	computeCaps := filterCapacity(w.report.Capacity, false)
+	if len(computeCaps) == 0 {
+		computeCaps = w.report.Capacity
+	}
+	if len(computeCaps) == 0 {
+		v.rows = append(v.rows, navLink("quota-open", "查询我的配额", "从学校读取当前算力上限", "bupt compute quota", w.quotas))
+	} else {
+		for _, m := range computeCaps {
+			v.rows = append(v.rows, info(m.Resource, m.Amounts()+" · "+m.Scope))
+		}
+		if !w.Cached {
+			v.rows = append(v.rows, link("quota-req", "申请提高算力配额…", "提交配额调整申请", "bupt compute quota request", w.quotaRequests))
+		}
+	}
+	v.rows = append(v.rows, sectionHeader("preset-sec", fmt.Sprintf("常用配置（%d 个 · 默认 %s）", len(w.Config.Presets), label(w.Config.DefaultPreset))))
+	for _, name := range orderedKeys(w.Config.Presets) {
+		presetName := name
+		pr := w.Config.Presets[presetName]
+		title := presetName
+		if presetName == w.Config.DefaultPreset {
+			title += " · 默认"
+		}
+		v.rows = append(v.rows, navLink("preset/"+presetName, title, policyText(pr.Policy), cmdline("compute", "preset", "show", presetName), func() {
+			w.presetDetailPage(presetName)
+		}))
+	}
+	if !w.Cached {
+		v.rows = append(v.rows,
+			w.contextAction("新建常用配置", "保存模板或现有服务器的配置供下次复用", []string{"compute", "preset", "set"}),
+			navLink("new", "新建服务器", "选机型镜像，核对日价与到期动作", "bupt compute catalog", w.chooseTemplate),
+		)
+	}
+	v.groups = w.moreComputeGroups()
+	return v
+}
+
+// newStorageRootPage builds Tab 3 (存储资源) focused purely on data, files, and storage quota.
+func (w *workspace) newStorageRootPage() *page {
+	return &page{
+		title:   navigation.StorageTitle,
+		area:    "files",
+		command: "bupt compute storage stores",
+		build: func() content {
+			v := content{empty: "未找到匹配项，按退格清除筛选。"}
+			v.rows = append(v.rows,
+				sectionHeader("storage-files", "网盘与传文件"),
+				withHotkey(navLink("stores", "持久存储（网盘）", "浏览学校存储空间，上传、下载和管理大文件", "bupt compute storage stores", w.stores), 's'),
+				withHotkey(navLink("transfer", "服务器传文件", "在本机与运行中服务器之间上传或下载文件", "bupt cp --help", w.transferTargets), 't'),
+				sectionHeader("storage-data", "数据集与存储配额"),
+			)
+			if enabled, known := w.report.ComputeFeatures["dataset"]; !known || enabled {
+				detail := "浏览学校发布的公共数据集"
+				if !known {
+					detail += " · 开放状态待核验"
+				}
+				v.rows = append(v.rows, navLink("dataset", "公共数据集", detail, "bupt compute dataset", func() { w.computeList("dataset", "公共数据集", "dataset", 1) }))
+			}
+			v.rows = append(v.rows, navLink("storage-quota", "存储配额", "查看持久存储与块存储已用量及上限", "bupt compute quota", w.storageQuotas))
+			return v
+		},
+	}
 }
 
 // newUsageRootPage builds Tab 4 (账单).
@@ -328,36 +530,26 @@ func (w *workspace) newUsageRootPage() *page {
 	return w.buildUsagePage(7, false, "")
 }
 
-// newAccountRootPage builds Tab 5 (账户).
+// newAccountRootPage builds Tab 5 (账户管理).
 func (w *workspace) newAccountRootPage() *page {
 	return &page{
 		title:   navigation.AccountTitle,
 		area:    "access",
 		command: "bupt status",
-		build: func() content {
-			v := w.access()
-			v.rows = append(v.rows,
-				sectionHeader("account-help", "帮助与诊断"),
-				navLink("help-home", navigation.HelpTitle, "使用帮助、运行诊断和问题反馈", "bupt feedback", w.helpHome),
-			)
-			return v
-		},
+		build:   w.access,
 	}
 }
 
-func subViewBanner(items []exampleChoice, active string) string {
-	out := "视图  "
-	for i, item := range items {
-		if i > 0 {
-			out += "  "
-		}
-		if item.id == active {
-			out += "[" + item.label + "]"
-		} else {
-			out += item.label
+func filterCapacity(all []domain.Capacity, storageOnly bool) []domain.Capacity {
+	var out []domain.Capacity
+	for _, c := range all {
+		res := strings.ToLower(c.Resource + " " + c.Scope)
+		isStorage := strings.Contains(res, "存储") || strings.Contains(res, "磁盘") || strings.Contains(res, "disk") || strings.Contains(res, "storage")
+		if isStorage == storageOnly {
+			out = append(out, c)
 		}
 	}
-	return out + "   ([ / ] 切换)"
+	return out
 }
 
 func (w *workspace) handleTabClick(x, y int) bool {

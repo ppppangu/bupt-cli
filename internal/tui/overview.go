@@ -102,10 +102,12 @@ func (w *workspace) openArea(a navigation.Area) {
 				w.current().setComputeSub("jobs")
 			}
 		case "resources":
-			w.switchTab(tabResources)
+			w.switchTab(tabCompute)
+			if w.current().setComputeSub != nil {
+				w.current().setComputeSub("catalog")
+			}
 		case "files":
-			w.switchTab(tabResources)
-			w.stores()
+			w.switchTab(tabStorage)
 		case "access":
 			w.switchTab(tabAccount)
 		default:
@@ -156,18 +158,18 @@ func (w *workspace) instanceName(i domain.Instance) string {
 func instanceComputeState(i domain.Instance) string {
 	switch {
 	case i.ReserveType == "no":
-		return "按需分配算力"
+		return "按需计费"
 	case i.Reserved:
-		return "算力已分配"
+		return "占卡计费中"
 	default:
-		return "算力未分配"
+		return "已释放（回收站）"
 	}
 }
 
 func (w *workspace) instances() content {
-	v := content{split: true, empty: "当前账号暂无实例。"}
+	v := content{split: true, empty: "当前账号暂无服务器。按 n 新建一台 GPU/CPU 服务器。"}
 	if w.hasReport && !w.report.SnapshotAvailable && w.report.Source != "live" && len(w.report.Instances) == 0 {
-		v.empty = "尚无实例快照，可从「" + navigation.AccountTitle + "」登录。"
+		v.empty = "尚无服务器状态，请先到「5 " + navigation.AccountTitle + "」登录学校账号。"
 	}
 	now := time.Now()
 	for _, i := range w.report.Instances {
@@ -234,7 +236,7 @@ func (w *workspace) instances() content {
 		if len(v.rows) == 0 {
 			v.facts = append(v.facts, v.empty)
 		}
-		v.rows = append(v.rows, navLink("new", "创建实例", "选择模板，核对资源和时限", "bupt compute catalog", w.chooseTemplate))
+		v.rows = append(v.rows, navLink("new", "新建服务器", "选机型镜像，核对日价与到期动作", "bupt compute catalog", w.chooseTemplate))
 	}
 	return v
 }
@@ -537,27 +539,32 @@ func (w *workspace) instanceContent(p *page) content {
 				}
 			}
 			if sshState == "ready" {
-				up := withHotkey(link("upload", "上传代码到此实例", "选择本机文件和实例路径", cmdline("cp", "LOCAL", string(id)+":PATH"), func() { w.uploadToInstance(i) }), 'u')
+				if !ideHotkeyUsed && len(i.Nodes) == 1 && i.Nodes[0].ID != "" {
+					fwd := withHotkey(w.contextAction("本地端口转发", "把 Jupyter / TensorBoard 等端口映射到本机", []string{"forward"}, "--node="+string(i.Nodes[0].ID), string(id)), 'f')
+					fwd.verb = "转发"
+					connectRows = append(connectRows, fwd)
+				}
+				up := withHotkey(link("upload", "上传文件到此服务器", "本机 → 服务器", cmdline("cp", "LOCAL", string(id)+":PATH"), func() { w.uploadToInstance(i) }), 'u')
 				up.verb = "上传"
 				connectRows = append(connectRows, up)
 			}
 			if i.Managed {
-				jobRow := withHotkey(navLink("job", "提交后台作业", "沿用此周期的截止时间", cmdline("compute", "job", "run", "--instance", string(id), "--", "COMMAND"), func() { w.jobForm(i) }), 't')
-				jobRow.verb = "提作业"
+				jobRow := withHotkey(navLink("job", "提交后台任务", "沿用本轮运行时限，断网不中断", cmdline("compute", "job", "run", "--instance", string(id), "--", "COMMAND"), func() { w.jobForm(i) }), 't')
+				jobRow.verb = "提任务"
 				workRows = append(workRows, jobRow)
 			}
 		}
 		switch {
 		case (i.State == "stopped" || i.State == "approved") && (i.Reserved || i.ReserveType == "no"):
-			start := primaryLink("start", "启动并准备 SSH", "核对期限和到期处理，准备运行程序", "bupt compute instance start "+quoteArg(w.instanceName(i)), func() { w.startForm(i) })
+			start := primaryLink("start", "启动并准备 SSH", "核对时长和到期处理，启动服务器", "bupt compute instance start "+quoteArg(w.instanceName(i)), func() { w.startForm(i) })
 			start.verb = "启动"
 			if len(connectRows) == 0 {
 				start = withHotkey(start, 's')
 			}
 			lifeRows = append(lifeRows, start)
 		case i.State == "stopped" && !i.Reserved:
-			const title = "重新分配算力"
-			restore := navLink("restore", title, "分配后可启动并连接 SSH，原磁盘保留", cmdline("compute", "instance", "restore", string(i.ID)), func() {
+			const title = "重新分配算力并恢复"
+			restore := navLink("restore", title, "核价分配后可启动并连接 SSH，原磁盘与环境保留", cmdline("compute", "instance", "restore", string(i.ID)), func() {
 				policy := w.Config.Policy
 				if preset, ok := w.Config.Presets[w.Config.DefaultPreset]; ok {
 					policy = preset.Policy
@@ -569,14 +576,14 @@ func (w *workspace) instanceContent(p *page) content {
 		}
 	}
 	if run != nil {
-		workRows = append(workRows, navLink("progress", "查看本次运行进度", label(run.State)+" · 下一步操作", cmdline("status", run.ID), func() { w.runPage(run.ID) }))
+		workRows = append(workRows, navLink("progress", "查看当前运行进度", label(run.State)+" · 下一步操作", cmdline("status", run.ID), func() { w.runPage(run.ID) }))
 	}
 	var lifeContent content
 	w.lifecycleRows(&lifeContent, i)
 	lifeRows = append(lifeRows, lifeContent.rows...)
 	if !w.Cached && i.State == "stopped" && !i.Reserved {
-		del := dangerLink("delete", "销毁实例及磁盘…", "需要输入实例名称确认", cmdline("instance", "delete", string(id)), func() { w.deleteReview(i) })
-		del.verb = "销毁"
+		del := dangerLink("delete", "永久删除服务器及磁盘…", "彻底清除磁盘数据，需输入名称确认", cmdline("instance", "delete", string(id)), func() { w.deleteReview(i) })
+		del.verb = "删除"
 		lifeRows = append(lifeRows, del)
 	}
 	if outstanding {
@@ -585,33 +592,33 @@ func (w *workspace) instanceContent(p *page) content {
 		})
 	}
 	for _, n := range i.Nodes {
-		inspectRows = append(inspectRows, navLink("node/"+string(n.ID), "节点 "+n.Name, resourceSummary(n.Resources), cmd, func() { w.nodePage(i, n) }))
+		inspectRows = append(inspectRows, navLink("node/"+string(n.ID), "节点详情 · "+n.Name, resourceSummary(n.Resources), cmd, func() { w.nodePage(i, n) }))
 	}
-	hist := withHotkey(navLink("history", "运行与期限", "本实例的作业、清理策略和历史回执", cmdline("status", string(id)), func() { w.runsPage(id, false) }), 'l')
+	hist := withHotkey(navLink("history", "任务与期限记录", "本服务器的后台任务、清理策略和历史记录", cmdline("status", string(id)), func() { w.runsPage(id, false) }), 'l')
 	hist.verb = "记录"
-	bill := withHotkey(navLink("billing", "查看费用与计量", "查看此实例的计费时长与学校实扣记录", "bupt compute usage", func() { w.instanceBills(i) }), 'b')
+	bill := withHotkey(navLink("billing", "查看服务器费用", "查看此服务器的计费时长与学校实扣记录", "bupt compute usage", func() { w.instanceBills(i) }), 'b')
 	bill.verb = "费用"
-	inspectRows = append(inspectRows, hist, bill, navLink("maintenance", "维护与记录", "本实例的操作回执和维护选项", "bupt help instance", func() {
-		w.local("维护与记录", "bupt help instance", func() content {
+	inspectRows = append(inspectRows, hist, bill, navLink("maintenance", "更多操作与维护", "操作回执、保存为常用配置、纳入托管与克隆", "bupt help instance", func() {
+		w.local("更多操作与维护", "bupt help instance", func() content {
 			current, ok := w.instance(id)
 			if !ok {
-				return content{empty: "当前快照中已找不到此实例。"}
+				return content{empty: "当前快照中已找不到此服务器。"}
 			}
-			maintenance := content{rows: []row{navLink("receipts", "实例操作回执", "查看与此实例相关的操作结果", "bupt compute task ls", func() { w.scopedTasks(id) })}}
+			maintenance := content{rows: []row{navLink("receipts", "平台操作记录", "查看与此服务器相关的审批和执行回执", "bupt compute task ls", func() { w.scopedTasks(id) })}}
 			if !w.Cached {
 				target := string(current.ID)
 				maintenance.rows = append(maintenance.rows,
-					w.contextAction("实例事件", "查看该实例的操作事件", []string{"compute", "instance", "events"}, target),
-					w.contextAction("等待状态", "等待实例进入指定状态", []string{"compute", "instance", "wait"}, target),
+					w.contextAction("事件日志", "查看该服务器的事件记录", []string{"compute", "instance", "events"}, target),
+					w.contextAction("等待状态变更", "等待服务器进入指定状态", []string{"compute", "instance", "wait"}, target),
 				)
 				if len(current.Nodes) == 1 {
-					maintenance.rows = append(maintenance.rows, w.contextAction("保存为资源预设", "为此实例的配置命名", []string{"compute", "preset", "set"}, "--from="+target))
+					maintenance.rows = append(maintenance.rows, w.contextAction("保存为常用配置", "命名后下次开卡可直接复用", []string{"compute", "preset", "set"}, "--from="+target))
 				}
 				if !current.Managed {
-					maintenance.rows = append(maintenance.rows, w.contextAction("纳入托管周期", "选择时限和清理策略", []string{"compute", "instance", "adopt"}, target))
+					maintenance.rows = append(maintenance.rows, w.contextAction("纳入托管期限", "为手动开的机器设置时限和自动释放", []string{"compute", "instance", "adopt"}, target))
 				}
 				if len(current.Nodes) == 1 && current.Nodes[0].Type == "qemu" && (current.State == "stopped" || current.State == "approved") {
-					maintenance.rows = append(maintenance.rows, w.contextAction("克隆实例", "填写新实例名称及其生命周期", []string{"compute", "instance", "clone"}, target))
+					maintenance.rows = append(maintenance.rows, w.contextAction("克隆服务器", "按此服务器克隆一台新机器", []string{"compute", "instance", "clone"}, target))
 				}
 			}
 			return maintenance
@@ -625,9 +632,9 @@ func (w *workspace) instanceContent(p *page) content {
 		v.rows = append(v.rows, items...)
 	}
 	appendGroup("connect", "连接与文件", connectRows)
-	appendGroup("work", "作业与进度", workRows)
-	appendGroup("lifecycle", "生命周期", lifeRows)
-	appendGroup("inspect", "节点与运维", inspectRows)
+	appendGroup("work", "后台任务与进度", workRows)
+	appendGroup("lifecycle", "开关与释放", lifeRows)
+	appendGroup("inspect", "节点、费用与维护", inspectRows)
 	return v
 }
 func quoteArg(s string) string { return strings.TrimPrefix(cmdline(s), "bupt ") }
@@ -807,37 +814,71 @@ func (w *workspace) loginMethods() {
 	w.push(menu)
 }
 func (w *workspace) access() content {
-	v := content{facts: []string{"当前配置 " + w.Config.Selected + "   ·   SSH 路由 " + strconv.Itoa(len(w.report.Routes))}}
 	s := w.bar.snapshot.Effective(time.Now())
-	v.rows = []row{navLink("account", "查看学校账号", "校园身份、账户余额和服务协议", "bupt account", func() { w.portalPage("account", "学校账号", "bupt account", nil) })}
+	p, _ := w.Config.SelectedProfile()
+	kind := "本机控制器"
+	if p.Controller != "local" && p.Controller != "" {
+		kind = "远程控制器"
+	}
+	facts := []string{"账号配置 " + w.Config.Selected + "  ·  " + kind + "（" + label(w.report.Controller) + "）"}
+	if s.Platform == "authenticated" {
+		idParts := []string{}
+		if s.Name != "" {
+			idParts = append(idParts, s.Name)
+		}
+		if s.CampusID != "" {
+			idParts = append(idParts, s.CampusID)
+		}
+		if s.Balance != nil {
+			idParts = append(idParts, "模型余额 "+domain.FormatPoints(s.Balance)+" 点")
+		}
+		if len(idParts) > 0 {
+			facts = append([]string{"当前身份  " + strings.Join(idParts, " · ")}, facts...)
+		}
+	}
+	v := content{facts: facts}
+	v.rows = append(v.rows, sectionHeader("acc-auth", "账号与登录"))
 	if w.bar.watchProblem != "" && w.bar.watchProblem != w.connection.detail {
-		v.rows = append(v.rows, info("状态通知", w.bar.watchProblem))
+		v.rows = append(v.rows, info("状态提示", w.bar.watchProblem))
 	}
 	if !w.Cached && w.connection.code == "" {
 		if !w.needsLogin() && s.Platform != "authenticated" {
-			v.rows = append([]row{navLink("login", "登录学校账号", "选择统一身份认证方式", "bupt login", w.loginMethods)}, v.rows...)
+			v.rows = append(v.rows, navLink("login", "登录学校账号", "扫码或统一身份认证登录", "bupt login", w.loginMethods))
 		}
+	}
+	v.rows = append(v.rows, navLink("account", "校园账号详情", "查看学工号、姓名、院系、余额与协议状态", "bupt account", func() { w.portalPage("account", "校园账号详情", "bupt account", nil) }))
+	if !w.Cached && w.connection.code == "" {
+		v.rows = append(v.rows, link("password", "设置 SSH 初始化密码", "首次自动配置 SSH 免密公钥时使用，非统一认证密码", "bupt auth access", func() { w.foreground(TerminalAction{Name: "auth access"}) }))
 		if s.VPN == "authenticated" || s.Platform == "authenticated" {
-			v.rows = append(v.rows, navLink("logout", "退出登录", "结束当前配置的学校会话", "bupt logout", func() {
-				w.terminalReview("退出登录", "退出 "+w.Config.Selected+" 的学校会话并清除已保存的平台口令和实例终端密码。", []string{"logout"}, TerminalAction{Name: "logout"})
+			v.rows = append(v.rows, dangerLink("logout", "退出登录", "清除当前账号配置的学校会话与保存口令", "bupt logout", func() {
+				w.terminalReview("退出登录", "退出 "+w.Config.Selected+" 的学校会话并清除已保存的平台口令和 SSH 初始化密码。", []string{"logout"}, TerminalAction{Name: "logout"})
 			}))
 		}
-		v.rows = append(v.rows, link("password", "保存实例终端密码", "首次准备 SSH 时使用", "bupt auth access", func() { w.foreground(TerminalAction{Name: "auth access"}) }))
 	}
-	v.rows = append(v.rows, navLink("topbar", prefsTitle, "选择顶栏信息和自动核验方式", "", w.topbarSettings))
-	for _, r := range w.report.Routes {
-		detail := label(r.Kind) + " · " + label(r.State) + " · " + moment(r.VerifiedAt)
-		v.rows = append(v.rows, navLink("route/"+string(r.InstanceID)+"/"+string(r.NodeID), "SSH · "+r.Name, detail, cmdline("ssh", string(r.InstanceID)), func() { w.instancePage(r.InstanceID) }))
+
+	v.rows = append(v.rows, sectionHeader("acc-platform", "平台与组织"))
+	if enabled, known := w.report.ComputeFeatures["projects"]; !known || enabled {
+		detail := "查看所属项目、角色与项目成员"
+		if !known {
+			detail += " · 开放状态待核验"
+		}
+		v.rows = append(v.rows, navLink("project", "我的项目", detail, "bupt project", func() { w.computeList("project", "我的项目", "project", 1) }))
 	}
-	p, _ := w.Config.SelectedProfile()
-	kind := "本机"
-	if p.Controller != "local" && p.Controller != "" {
-		kind = "远程"
+	v.rows = append(v.rows,
+		navLink("news", "平台公告", "查看「人人有算力」门户最新公告", "bupt news", func() { w.portalPage("news", "平台公告", "bupt news", nil) }),
+		navLink("notice", "算力站通知", "查看裸算力站内消息通知", "bupt compute notice", func() { w.computeList("notice", "算力站通知", "notice", 1) }),
+		navLink("agreement", "服务协议", "阅读或确认当前学校服务协议", "bupt agreement", func() { w.portalPage("agreement", "服务协议", "bupt agreement", nil) }),
+		w.contextAction("服务开放情况", "查看学校已开放的功能模块", []string{"compute", "features"}),
+	)
+	if !w.Cached {
+		v.rows = append(v.rows, navLink("admin", "管理员入口", "仅对经学校授权的管理员开放", "bupt admin", func() { w.computeList("admin", "管理员入口", "admin", 1) }))
 	}
-	v.rows = append(v.rows, info("控制器", kind+" · "+label(w.report.Controller)))
-	for _, x := range []struct{ id, title string }{{"news", "平台动态"}, {"agreement", "服务协议"}} {
-		v.rows = append(v.rows, navLink(x.id, x.title, "", cmdline(x.id), func() { w.portalPage(x.id, x.title, cmdline(x.id), nil) }))
-	}
+
+	v.rows = append(v.rows,
+		sectionHeader("acc-tool", "工具设置与帮助"),
+		navLink("topbar", prefsTitle, "自定义顶部状态栏信息与自动核验", "", w.topbarSettings),
+		navLink("help-home", navigation.HelpTitle, "使用帮助、运行诊断与问题反馈", "bupt feedback", w.helpHome),
+	)
 	return v
 }
 func value(v any) string {
