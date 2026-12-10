@@ -40,7 +40,7 @@ func TestCreateFormCleanupPolicyAdvancedFoldF2AndQuitGuard(t *testing.T) {
 	}
 	// Choose cleanup policy via picker: release -> none
 	click(t, w, "cleanup")
-	if w.current().title != "选择到期自动处理" {
+	if w.current().title != "到期处理" {
 		t.Fatalf("expected cleanup picker, got %q", w.current().title)
 	}
 	click(t, w, "none")
@@ -140,7 +140,7 @@ func TestInstanceDetailGroupingAndZeroConflictHotkeys(t *testing.T) {
 	// 'x' opens stop-and-release review (not destructive immediate submit).
 	navType(w, "x")
 	waitFor(t, w, func() bool { return !w.current().loading })
-	if w.current().title != "确认停止并释放算力" {
+	if w.current().title != "确认停机并释放" {
 		t.Fatalf("expected 'x' to open endReview, got %q", w.current().title)
 	}
 }

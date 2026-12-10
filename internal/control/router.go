@@ -57,7 +57,7 @@ func (c *Controller) Handle(ctx context.Context, r domain.RPCRequest, p Params) 
 			return nil, err
 		}
 	}
-	if !p.Bool("cached") && !p.Bool("dry_run") && (p.Bool("compute") || strings.HasPrefix(r.Method, "spec.") || strings.HasPrefix(r.Method, "data.") || r.Method == "resources.overview" || r.Method == "quota.get" || r.Method == "compute.read") {
+	if !p.Bool("cached") && !p.Bool("dry_run") && (p.Bool("compute") || strings.HasPrefix(r.Method, "spec.") || strings.HasPrefix(r.Method, "data.") || r.Method == "resources.overview" || r.Method == "pools.list" || r.Method == "quota.get" || r.Method == "compute.read") {
 		a, e := c.api(profile)
 		if e != nil {
 			return nil, e
@@ -129,6 +129,8 @@ func (c *Controller) Handle(ctx context.Context, r domain.RPCRequest, p Params) 
 		return c.PortalExport(ctx, profile, p.String("target"))
 	case "resources.overview":
 		return c.Resources(ctx, profile, p)
+	case "pools.list":
+		return c.ComputePools(ctx, profile, p)
 	case "status.get":
 		return c.Status(ctx, profile, p)
 	case "agent.status":

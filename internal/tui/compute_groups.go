@@ -155,8 +155,8 @@ func (w *workspace) moreComputeGroups() []navGroup {
 		*items = append(*items, item)
 	}
 	var items []row
-	items = append(items, list("request", "平台审批申请", "查看我的算力或额度申请批到哪一步", "request"))
-	optional(&items, "hpc", navLink("scheduler", "集群调度（HPC）", "查询学校集群队列、模板与调度作业", "bupt compute scheduler job", w.openHPCMenu))
-	optional(&items, "remoteApp", navLink("remote", "远程算力租用", "按订单报价租用或续期远程算力", "bupt remote", w.openRemoteMenu))
-	return []navGroup{{key: "more", title: "更多算力服务", summary: "平台审批申请、集群调度（HPC）、远程算力", items: items}}
+	items = append(items, list("request", "平台审批", "配额提额与资源审批进度", "request"))
+	optional(&items, "hpc", navLink("scheduler", "集群调度（HPC）", "队列、模板与调度作业", "bupt compute scheduler job", w.openHPCMenu))
+	optional(&items, "remoteApp", navLink("remote", "远程算力", "远程算力租用与订单", "bupt remote", w.openRemoteMenu))
+	return []navGroup{{key: "more", title: "更多服务", summary: "平台审批、集群调度、远程算力", items: items}}
 }

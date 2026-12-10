@@ -163,13 +163,13 @@ func TestReallocateComputeExplainsPriceAndNextSSHStep(t *testing.T) {
 	w.report.Instances[0] = instance
 	v := w.view(page)
 	firstIdx := actionFrom(v.rows, 0, 1)
-	if firstIdx < 0 || v.rows[firstIdx].title != "重新分配算力并恢复" ||
-		!strings.Contains(v.rows[firstIdx].detail, "核价分配后可启动并连接 SSH") || !strings.Contains(v.facts[0], "已释放") {
+	if firstIdx < 0 || v.rows[firstIdx].title != "恢复服务器" ||
+		!strings.Contains(v.rows[firstIdx].detail, "保留磁盘") || !strings.Contains(v.facts[0], "已释放") {
 		t.Fatalf("instance detail does not show the first step: %+v", v)
 	}
 	click(t, w, "restore")
-	if preview, ok := objectRow(t, w, "preview"); !ok || preview.title != "核对价格与时限" {
-		t.Fatal("allocation form does not offer price review")
+	if preview, ok := objectRow(t, w, "preview"); !ok || preview.title != "恢复服务器" {
+		t.Fatal("allocation form does not offer restore submit")
 	}
 	click(t, w, "preview")
 	waitFor(t, w, func() bool { return !w.current().loading })
@@ -178,7 +178,7 @@ func TestReallocateComputeExplainsPriceAndNextSSHStep(t *testing.T) {
 		reviewLines = append(reviewLines, row.title)
 	}
 	review := strings.Join(reviewLines, "\n")
-	for _, want := range []string{"2.40 积分/天", "可能产生费用", "原磁盘保留", "启动并准备 SSH"} {
+	for _, want := range []string{"2.40 积分/天", "可能产生费用", "原磁盘保留", "启动并连接 SSH"} {
 		if !strings.Contains(review, want) {
 			t.Fatalf("allocation review missing %q: %q", want, review)
 		}
@@ -198,7 +198,7 @@ func TestReallocateComputeExplainsPriceAndNextSSHStep(t *testing.T) {
 		t.Fatal("allocation is still being verified")
 	}
 	w.report.Instances[0].Reserved = true
-	if start, ok := objectRow(t, w, "start"); !ok || start.title != "启动并准备 SSH" {
+	if start, ok := objectRow(t, w, "start"); !ok || start.title != "启动服务器" {
 		t.Fatal("verified allocation did not expose the next step")
 	}
 	calls = backend.observed()
@@ -363,7 +363,7 @@ func TestFirstInstanceFromKeyboardKeepsTemplateAndPreviewsBeforeCreating(t *test
 		content = append(content, r.title, r.detail)
 	}
 	display := strings.Join(content, "\n")
-	for _, want := range []string{"--my-lab", "4 核", "12 GiB", "A100", "预计截止", "停止并释放算力"} {
+	for _, want := range []string{"--my-lab", "4 核", "12 GiB", "A100", "预计截止", "停机并释放", "提交创建请求"} {
 		if !strings.Contains(display, want) {
 			t.Errorf("review missing %q: %s", want, display)
 		}

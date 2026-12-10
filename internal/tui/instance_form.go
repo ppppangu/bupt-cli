@@ -115,7 +115,7 @@ func (w *workspace) startAllocation(r domain.Run, n domain.Node) {
 		args = append(args, "--node", string(n.ID))
 		facts = append(facts, "SSH 节点  "+n.Name)
 	}
-	w.review(change{title: "启动并准备 SSH", method: "instance.start", args: append(args, "--", id), params: params, facts: facts})
+	w.review(change{title: "启动服务器", submitLabel: "确认启动", method: "instance.start", args: append(args, "--", id), params: params, facts: facts})
 }
 func (w *workspace) createForm(s domain.Spec, preset *domain.Preset) {
 	w.createFormWithResources(s, nil, preset)
@@ -203,40 +203,45 @@ func (w *workspace) resourceFields(title string, d *draft) content {
 	if slot := d.slot(); slot != "" {
 		op.afterSubmit = func() { w.clearDraft(slot) }
 	}
-	limitLabel, until := "运行上限", "必选，回车选择常用时长或自定义"
-	previewTitle, previewDetail := "核对"+title, "查看截止时间、资源和到期处理"
+	limitLabel, until := "运行上限", "必选，回车选择"
+	previewTitle, previewDetail := title, "查看日价后提交"
 	if d.restore {
-		limitLabel, until = "分配与运行总时长", "回车选择时长（从提交分配开始算）"
-		previewTitle, previewDetail = "核对价格与时限", "查看学校日价和到期处理"
+		limitLabel, until = "运行时长", "从分配算力起算"
+		previewTitle, previewDetail = "恢复服务器", "查看日价后提交"
+	} else if d.instance != nil {
+		previewDetail = "查看时长后提交"
 	}
 	if !d.policy.Until.IsZero() {
 		until = "截止 " + moment(d.policy.Until)
 	}
-	v := content{facts: append(slices.Clone(op.facts), op.resources...)}
+	var formFacts []string
 	if d.quote != nil {
-		v.facts = append([]string{d.quote.label()}, v.facts...)
+		formFacts = append(formFacts, d.quote.label())
 	}
+	formFacts = append(formFacts, op.facts...)
+	formFacts = append(formFacts, op.resources...)
+	v := content{facts: formFacts}
 	caps := w.effectiveCapacity(d)
 	quotaLine, instanceFull, instTxt := computeQuotaSummary(caps)
 	if d.instance == nil && quotaLine != "" {
 		v.facts = append(v.facts, quotaLine)
 	}
 	if d.instance == nil && d.group == "" && instanceFull {
-		v.facts = append(v.facts, "⚠ 实例配额已满（"+instTxt+"）：回收站中已停机的服务器也占名额，创建前需永久删除旧服务器或申请提额。")
+		v.facts = append(v.facts, "实例名额已满（"+instTxt+"），需先删旧机或提额")
 	}
 	schema := parseSpecSchema(d.spec)
-	v.rows = append(v.rows, sectionHeader("basic", "基本配置"))
+	v.rows = append(v.rows, sectionHeader("basic", "配置"))
 	if !d.restore {
-		v.rows = append(v.rows, w.field("name", "服务器名称", &d.name, "必填，给这台服务器起名"))
+		v.rows = append(v.rows, w.field("name", "服务器名称", &d.name, "必填"))
 	}
 	if d.instance == nil && d.preset == nil && schema.HasGroups && !schema.MultiGroup {
 		if len(schema.Bundles) > 0 {
 			cur, ok := schema.selectedBundle(d.resources)
-			detail := "回车选择规格档位"
+			detail := "回车选择"
 			if ok {
 				detail = cur.Label
 				if cur.IsDefault {
-					detail += "（模板默认）"
+					detail += "（默认）"
 				}
 				if d.group == "" {
 					if warn := quotaExceedWarning(caps, cur.Values); warn != "" {
@@ -245,7 +250,7 @@ func (w *workspace) resourceFields(title string, d *draft) content {
 				}
 			}
 			bundleRow := link("spec-bundle", "规格档位", detail, "", func() { w.pickSpecBundle(d, schema) })
-			bundleRow.verb = "选择档位"
+			bundleRow.verb = "选择"
 			v.rows = append(v.rows, bundleRow)
 		}
 		for _, ch := range schema.Choices {
@@ -256,7 +261,7 @@ func (w *workspace) resourceFields(title string, d *draft) content {
 			}
 			detail := formatConstraintValue(field.Type, val)
 			if d.resources[field.FlagKey] == "" {
-				detail += "（模板默认）"
+				detail += "（默认）"
 			}
 			if d.group == "" {
 				if warn := quotaExceedWarning(caps, map[string]string{field.FlagKey: val}); warn != "" {
@@ -278,22 +283,22 @@ func (w *workspace) resourceFields(title string, d *draft) content {
 			w.saveCreateDraft(d)
 		})
 	})
-	limitRow.verb = "选择时长"
+	limitRow.verb = "选择"
 	v.rows = append(v.rows, limitRow)
-	cleanupRow := link("cleanup", "到期自动处理", domain.CleanupSummary(d.policy.Cleanup), "", func() {
+	cleanupRow := link("cleanup", "到期处理", domain.CleanupSummary(d.policy.Cleanup), "", func() {
 		w.pickCleanupMode(d.policy.Cleanup, func(val string) {
 			d.policy.Cleanup = val
 			w.saveCreateDraft(d)
 		})
 	})
-	cleanupRow.verb = "选择策略"
+	cleanupRow.verb = "选择"
 	v.rows = append(v.rows, cleanupRow)
 	needsProject := d.needsProject()
 	if needsProject || (d.instance == nil && d.preset == nil && schema.HasGroups && !schema.MultiGroup) {
 		v.rows = append(v.rows, w.projectField(d))
 	}
 	if d.instance == nil && d.preset == nil && (!schema.HasGroups || schema.MultiGroup) {
-		v.rows = append(v.rows, navLink("options", "调整资源和项目", "按学校模板选择资源配置和项目归属", "", func() { w.draftOptions(d) }))
+		v.rows = append(v.rows, navLink("options", "资源与项目", "选择配置和归属项目", "", func() { w.draftOptions(d) }))
 	}
 	preview := primaryLink("preview", previewTitle, previewDetail, cmdline(op.args...), func() {
 		target := ""
@@ -306,12 +311,12 @@ func (w *workspace) resourceFields(title string, d *draft) content {
 		} else if d.limit != "" {
 			if n, err := time.ParseDuration(d.limit); err != nil || n <= 0 {
 				target = "limit"
-				w.notice = "请输入大于零的运行时长，例如 30m 或 2h"
+				w.notice = "时长格式如 30m、2h"
 			}
 		}
 		if target == "" && needsProject && (d.group == "" || d.group == "0") {
 			target = "group"
-			w.notice = "请选择有权使用此模板的所属项目"
+			w.notice = "请选择所属项目"
 		}
 		if target != "" {
 			w.current().key = target
@@ -319,13 +324,13 @@ func (w *workspace) resourceFields(title string, d *draft) content {
 		}
 		w.review(op)
 	})
-	preview.verb = "核对"
-	v.rows = append(v.rows, sectionHeader("submit", "下一步"), preview)
+	preview.verb = "下一步"
+	v.rows = append(v.rows, sectionHeader("submit", "提交"), preview)
 	if d.instance == nil && d.group == "" && instanceFull && !w.Cached {
 		v.rows = append(v.rows,
-			sectionHeader("quota-help", "配额已满快捷处理"),
-			navLink("quota-req", "申请提高实例配额…", "当前实例 "+instTxt+"，可向学校提交提额申请", "bupt compute quota request", w.quotaRequests),
-			navLink("quota-show", "查看我的算力配额", "核对当前各项资源已用与上限", "bupt compute quota", w.quotas),
+			sectionHeader("quota-help", "名额已满"),
+			navLink("quota-req", "申请提额", "当前实例 "+instTxt, "bupt compute quota request", w.quotaRequests),
+			navLink("quota-show", "查看配额", "查看各项资源上限", "bupt compute quota", w.quotas),
 		)
 	}
 
@@ -333,21 +338,21 @@ func (w *workspace) resourceFields(title string, d *draft) content {
 	if d.instance == nil {
 		mode := "创建并启动"
 		if d.allocateOnly {
-			mode = "仅申请或分配"
+			mode = "仅分配不启动"
 		}
 		advanced = append(advanced, link("allocate", "创建方式", mode, "", func() { d.allocateOnly = !d.allocateOnly; w.saveCreateDraft(d) }))
 	}
-	force := "关闭"
+	force := "关"
 	if d.forceStop {
-		force = "已授权"
+		force = "开"
 	}
-	advanced = append(advanced, link("force-stop", "超时允许强制关机", force, "", func() { d.forceStop = !d.forceStop }))
+	advanced = append(advanced, link("force-stop", "超时强停", force, "", func() { d.forceStop = !d.forceStop }))
 	if d.instance == nil {
-		price := link("estimate", "刷新日价估算", "按当前配置查询每日积分", "bupt compute catalog estimate", func() { w.loadDraftQuote(d) })
-		price.verb = "查询估价"
+		price := link("estimate", "刷新日价", "重新查询每日积分", "bupt compute catalog estimate", func() { w.loadDraftQuote(d) })
+		price.verb = "查询"
 		advanced = append(advanced, price)
 		if d.preset == nil {
-			advanced = append(advanced, navLink("spec", "查看机型说明", "学校公布的规格、镜像和可选值", cmdline("spec", "show", string(d.spec.ID)), func() {
+			advanced = append(advanced, navLink("spec", "机型说明", "规格、镜像与模板 ID", cmdline("spec", "show", string(d.spec.ID)), func() {
 				lines := []string{strings.TrimSpace(d.spec.Name + " " + d.spec.Version), d.spec.Description}
 				for _, r := range constraintRows(d.spec.Options["resourceConstraints"]) {
 					lines = append(lines, r.title+"  "+r.detail)
@@ -358,15 +363,15 @@ func (w *workspace) resourceFields(title string, d *draft) content {
 		}
 	}
 	if d.slot() != "" && !w.Cached {
-		advanced = append(advanced, link("clear-draft", "清除本机草稿", "恢复默认时限、清理策略和创建方式", "", func() {
+		advanced = append(advanced, link("clear-draft", "重置本机草稿", "恢复默认时长与策略", "", func() {
 			if w.clearDraft(d.slot()) {
 				d.limit, d.policy.Cleanup, d.allocateOnly = d.defaultLimit, d.defaultCleanup, false
-				w.notice = "已清除本机草稿"
+				w.notice = "已重置草稿"
 			}
 		}))
 	}
 	if len(advanced) > 0 {
-		v.groups = append(v.groups, navGroup{key: "advanced", title: "高级选项", summary: "创建方式、强制关机、日价估算、机型说明与草稿", items: advanced})
+		v.groups = append(v.groups, navGroup{key: "advanced", title: "高级选项", summary: "创建方式、超时强停、估价、机型说明", items: advanced})
 	}
 	return v
 }
@@ -450,9 +455,9 @@ func (w *workspace) projectField(d *draft) row {
 		case d.group != "":
 			detail = "项目 " + d.group
 		case d.needsProject():
-			detail = "必选，从我的项目中选择"
+			detail = "必选"
 		default:
-			detail = "个人 / 模板默认"
+			detail = "个人"
 		}
 	}
 	return navLink("group", "所属项目", detail, "bupt project", func() {
@@ -537,7 +542,7 @@ func (d *draft) resourceFacts() []string {
 func (d *draft) change(title string) change {
 	policy := d.policy
 	policy.ForceStop = d.forceStop
-	op := change{title: title, method: "instance.create", params: map[string]any{"name": d.name, "policy": policy, "allocate_only": d.allocateOnly}, args: []string{"compute", "instance", "create"}}
+	op := change{title: title, submitLabel: "提交创建请求", method: "instance.create", params: map[string]any{"name": d.name, "policy": policy, "allocate_only": d.allocateOnly}, args: []string{"compute", "instance", "create"}}
 	if d.allocateOnly {
 		op.args = append(op.args, "--allocate-only")
 	}
@@ -547,10 +552,11 @@ func (d *draft) change(title string) change {
 	if d.instance != nil {
 		id := string(d.instance.ID)
 		op.method = "instance.start"
+		op.submitLabel = "确认启动"
 		op.params["target"] = id
 		op.params["adopt"] = true
 		op.args = []string{"compute", "instance", "start"}
-		op.facts = []string{"原实例 " + d.instance.Name + " · " + id + "，启动后准备 SSH。"}
+		op.facts = []string{"服务器  " + d.instance.Name + " · " + id}
 		if d.node.ID != "" {
 			op.params["node"] = d.node.ID
 			op.args = append(op.args, "--node", string(d.node.ID))
@@ -558,10 +564,11 @@ func (d *draft) change(title string) change {
 		}
 		if d.restore {
 			op.method = "instance.restore"
+			op.submitLabel = "提交恢复请求"
 			delete(op.params, "adopt")
 			delete(op.params, "name")
 			op.args = []string{"compute", "instance", "restore"}
-			op.facts = []string{"实例  " + d.name + " · " + id, "原磁盘保留。", "分配完成后，选择「启动并准备 SSH」。"}
+			op.facts = []string{"服务器  " + d.name + " · " + id, "原磁盘保留，分配完成后可启动并连接 SSH。"}
 		}
 	} else if d.preset != nil {
 		op.params["preset"] = d.preset.Name
@@ -580,7 +587,7 @@ func (d *draft) change(title string) change {
 		if pool != "" {
 			name += " · " + pool
 		}
-		op.facts = []string{"模板  " + name}
+		op.facts = []string{"机型  " + name}
 		op.resources = d.resourceFacts()
 		resources := map[string]string{}
 		for _, k := range orderedKeys(d.resources) {
@@ -603,7 +610,7 @@ func (d *draft) change(title string) change {
 		}
 	}
 	if d.instance == nil {
-		op.facts = append(op.facts, "连接方式  默认启动并验证 SSH。Web IDE 按节点提供的服务显示。", domain.BillingNoticeCreate)
+		op.facts = append(op.facts, "默认启动并配置 SSH")
 	}
 	if d.limit != "" {
 		policy.Until = time.Time{}

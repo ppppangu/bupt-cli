@@ -293,6 +293,8 @@ func TestPlannedNavigationTreeThroughTabShell(t *testing.T) {
 		switch method {
 		case "portal.read":
 			return map[string]any{"section": "usage", "data": map[string]any{"days": 7, "periodCalls": 1, "inputSeries": []int{2}, "outputSeries": []int{4}, "dates": []string{"2026-11-18"}}}, nil
+		case "pools.list":
+			return domain.ComputePoolsReport{ObservedAt: time.Now(), Pools: []domain.ComputePool{{ID: "1", Name: "instance", DisplayName: "普惠1号资源池"}}}, nil
 		case "resources.overview":
 			return domain.ResourceOverview{CatalogSource: "live", Pools: []domain.ResourcePool{{ID: "p", Templates: []domain.TemplateSummary{{ID: "7", Name: "教学实例"}}}}}, nil
 		case "spec.estimate":
@@ -330,7 +332,9 @@ func TestPlannedNavigationTreeThroughTabShell(t *testing.T) {
 		if _, ok := objectRow(t, w, "101"); !ok {
 			t.Fatal("tab 2 did not land directly on servers")
 		}
-		navPress(w, tcell.KeyRight)
+		navPress(w, tcell.KeyRight) // → 算力池
+		waitFor(t, w, func() bool { _, ok := objectRow(t, w, "pool/instance"); return ok })
+		navPress(w, tcell.KeyRight) // → 机型与报价
 		waitFor(t, w, func() bool { _, ok := objectRow(t, w, "spec/7"); return ok })
 		w.draw()
 		if w.current().key != "spec/7" {

@@ -49,6 +49,7 @@ var apiSubViews = []exampleChoice{
 
 var computeSubViews = []exampleChoice{
 	{"instances", "我的服务器"},
+	{"pools", "算力池"},
 	{"catalog", "机型与报价"},
 	{"jobs", "后台任务"},
 	{"quota", "配额与配置"},
@@ -515,7 +516,7 @@ func (w *workspace) newAPIRootPage() *page {
 }
 
 // newComputeRootPage builds Tab 2 (算力服务器) with a clickable top sub-tab bar:
-// 我的服务器 | 机型与报价 | 后台任务 | 配额与配置.
+// 我的服务器 | 算力池 | 机型与报价 | 后台任务 | 配额与配置.
 func (w *workspace) newComputeRootPage() *page {
 	sub := "instances"
 	var catLoaded, catLoading bool
@@ -525,6 +526,12 @@ func (w *workspace) newComputeRootPage() *page {
 	quotes := map[string]*instanceQuote{}
 	var focusedSpec string
 	var catCancel context.CancelFunc
+
+	var poolLoaded, poolLoading bool
+	var poolObservedAt time.Time
+	var poolData domain.ComputePoolsReport
+	var poolErr string
+	var poolCancel context.CancelFunc
 
 	cancelFocusedQuote := func() {
 		if q := quotes[focusedSpec]; q != nil {
@@ -545,6 +552,41 @@ func (w *workspace) newComputeRootPage() *page {
 	}
 	if !w.Cached {
 		p.onNew = w.chooseTemplate
+	}
+
+	loadPools := func(manual bool) {
+		if w.Cached {
+			return
+		}
+		if poolCancel != nil {
+			poolCancel()
+		}
+		ctx, cancel := context.WithTimeout(w.ctx, w.Timeout)
+		poolCancel = cancel
+		poolLoading = true
+		poolErr = ""
+		go func() {
+			defer cancel()
+			var res domain.ComputePoolsReport
+			err := w.Backend.Call(ctx, "pools.list", map[string]any{}, &res)
+			if ctx.Err() != nil {
+				return
+			}
+			w.post(w.ctx, func() {
+				poolLoading = false
+				if err != nil {
+					poolErr = readProblem(err)
+					return
+				}
+				poolData = res
+				poolLoaded = true
+				poolObservedAt = time.Now()
+				poolErr = ""
+				if manual {
+					w.notice = "已刷新 · " + time.Now().Format("15:04:05")
+				}
+			})
+		}()
 	}
 
 	loadCatalog := func(refresh bool) {
@@ -609,6 +651,11 @@ func (w *workspace) newComputeRootPage() *page {
 		case "instances":
 			p.command = "bupt compute instance"
 			refreshLiveStatus()
+		case "pools":
+			p.command = "bupt compute pools"
+			if !poolLoading && (!poolLoaded || (!w.Cached && time.Since(poolObservedAt) > 15*time.Second)) {
+				loadPools(false)
+			}
 		case "jobs":
 			p.command = "bupt compute job ls --filter kind=job"
 		case "catalog":
@@ -626,8 +673,10 @@ func (w *workspace) newComputeRootPage() *page {
 	p.setSubView = setSub
 	p.onLeave = cancelFocusedQuote
 	p.onRefresh = func() {
-		w.refreshStatus(false)
-		if sub == "catalog" && !w.Cached {
+		w.refreshStatusManual()
+		if sub == "pools" && !w.Cached {
+			loadPools(true)
+		} else if sub == "catalog" && !w.Cached {
 			loadCatalog(true)
 		} else if sub == "quota" {
 			w.refreshPresets()
@@ -669,6 +718,8 @@ func (w *workspace) newComputeRootPage() *page {
 			rightHint = "←/→ 切换 · n 新建"
 		}
 		switch sub {
+		case "pools":
+			v = w.computePoolsView(poolLoaded, poolLoading, poolErr, poolData, func() { loadPools(true) })
 		case "jobs":
 			v = w.jobsView()
 		case "catalog":
@@ -690,7 +741,7 @@ func (w *workspace) newComputeRootPage() *page {
 }
 
 func (w *workspace) jobsView() content {
-	v := content{empty: "当前没有后台任务。进入运行中服务器详情选择「提交后台任务」即可后台跑脚本（断网不中断）。"}
+	v := content{empty: "暂无后台任务，可在运行中的服务器里提交。"}
 	var jobRows []row
 	for _, r := range newestFirst(w.report.Runs) {
 		if r.Kind != "job" {
@@ -713,47 +764,47 @@ func (w *workspace) jobsView() content {
 		v.facts = append(v.facts, v.empty)
 	}
 	v.rows = append(v.rows,
-		sectionHeader("jobs-records", "审批与执行记录"),
-		navLink("tasks", "平台操作回执", fmt.Sprintf("%d 个待确认 · 创建、启动、释放与删机回执", w.report.PendingTasks), "bupt compute task ls", w.tasks),
-		navLink("requests", "平台审批申请", "查看我的配额提额与资源审批进度", "bupt compute request", func() { w.computeList("request", "平台审批申请", "request", 1) }),
-		navLink("runs", "运行与托管记录", fmt.Sprintf("%d 条 · 服务器生命周期与后台任务历史", len(w.report.Runs)), "bupt compute job ls", func() { w.runsPage("", false) }),
-		navLink("audit", "控制器事件日志", "按时间排查本地或远程控制器记录", "bupt compute audit ls", w.audit),
+		sectionHeader("jobs-records", "记录与日志"),
+		navLink("tasks", "操作回执", fmt.Sprintf("%d 条进行中", w.report.PendingTasks), "bupt compute task ls", w.tasks),
+		navLink("requests", "审批进度", "提额与资源申请", "bupt compute request", func() { w.computeList("request", "审批进度", "request", 1) }),
+		navLink("runs", "历史周期", fmt.Sprintf("%d 条开关机与任务记录", len(w.report.Runs)), "bupt compute job ls", func() { w.runsPage("", false) }),
+		navLink("audit", "控制器日志", "本地控制器事件", "bupt compute audit ls", w.audit),
 	)
 	return v
 }
 
 func (w *workspace) computeCatalogView(loaded, loading bool, errMsg string, result domain.ResourceOverview, quotes map[string]*instanceQuote, reload func()) content {
 	if loading && !loaded {
-		return content{facts: []string{"正在读取可用机型与报价…"}}
+		return content{facts: []string{"正在读取机型与报价…"}}
 	}
 	if errMsg != "" && !loaded {
 		v := content{facts: []string{errMsg}}
-		v.rows = append(v.rows, link("retry-cat", "重新读取机型目录", "从学校平台查询可用机型", "bupt compute catalog", reload))
+		v.rows = append(v.rows, link("retry-cat", "重试读取机型", "", "bupt compute catalog", reload))
 		return v
 	}
-	v := content{empty: "当前账号暂无可见机型。", facts: slices.Clone(result.Warnings)}
+	v := content{empty: "暂无可见机型。", facts: slices.Clone(result.Warnings)}
 	online := !w.Cached && result.CatalogSource == "live"
 	caps := result.Capacity
 	if len(caps) == 0 {
 		caps = w.report.Capacity
 	}
 	if result.CatalogSource == "unavailable" {
-		v.empty = "暂无可用机型目录，请先登录学校账号。"
+		v.empty = "暂无机型目录，请先登录学校账号。"
 	} else if !online && loaded {
-		v.facts = append(v.facts, "缓存目录 · 实时报价与新建服务器需在线读取")
+		v.facts = append(v.facts, "缓存目录 · 在线可查实时日价并新建")
 	} else if online {
-		fresh := "实时读取学校目录 · 移动光标查询默认日价，按 r 立即刷新"
+		fresh := "移动光标查日价 · 按 r 刷新"
 		if loading {
-			fresh = "正在实时同步学校最新机型与报价…"
+			fresh = "正在刷新机型目录…"
 		} else if result.CatalogAt != nil && !result.CatalogAt.IsZero() {
-			fresh = "学校实时目录（" + result.CatalogAt.Local().Format("15:04:05") + "）· 移动光标查询日价，按 r 刷新"
+			fresh = "已同步 " + result.CatalogAt.Local().Format("15:04:05") + " · 移动光标查日价，r 刷新"
 		}
 		v.facts = append(v.facts, fresh)
 	}
 	if quotaLine, full, _ := computeQuotaSummary(caps); quotaLine != "" {
 		v.facts = append(v.facts, quotaLine)
 		if full {
-			v.facts = append(v.facts, "提示：实例配额已满（回收站中旧服务器也占名额），新建前需删除旧服务器或申请提额。")
+			v.facts = append(v.facts, "实例名额已满（回收站旧机也占名额），需删旧机或提额")
 		}
 	}
 	for _, pool := range result.Pools {
@@ -780,31 +831,31 @@ func (w *workspace) computeCatalogView(loaded, loading bool, errMsg string, resu
 		}
 	}
 	if !w.Cached {
-		v.rows = append(v.rows, sectionHeader("cat-ops", "目录操作"), link("refresh-cat", "刷新机型与报价", "重新拉取学校最新机型目录", "bupt compute catalog", reload))
+		v.rows = append(v.rows, sectionHeader("cat-ops", "操作"), link("refresh-cat", "刷新机型与报价", "同步最新机型目录（r）", "bupt compute catalog", reload))
 	}
 	return v
 }
 
 func (w *workspace) computeQuotaPresetView() content {
 	v := content{empty: "暂无配额与常用配置。"}
-	v.rows = append(v.rows, sectionHeader("quota-sec", "算力配额（已用 / 上限）"))
+	v.rows = append(v.rows, sectionHeader("quota-sec", "个人配额（已用 / 上限）"))
 	computeCaps := filterCapacity(w.report.Capacity, false)
 	if len(computeCaps) == 0 {
 		computeCaps = w.report.Capacity
 	}
 	if len(computeCaps) == 0 {
-		v.rows = append(v.rows, navLink("quota-open", "查询我的配额", "从学校读取当前算力上限", "bupt compute quota", w.quotas))
+		v.rows = append(v.rows, navLink("quota-open", "查询配额", "拉取当前算力上限", "bupt compute quota", w.quotas))
 	} else {
 		if _, full, instTxt := computeQuotaSummary(computeCaps); full {
-			v.facts = append(v.facts, "当前账号实例配额已满（"+instTxt+"）：回收站中已停机的服务器也占实例名额。需先永久删除旧服务器，或下方申请提额。")
+			v.facts = append(v.facts, "实例名额已满（"+instTxt+"）：回收站旧机也占名额，可删旧机或提额")
 		}
 		for _, m := range computeCaps {
 			v.rows = append(v.rows, info(m.Resource, m.Amounts()+" · "+m.Scope))
 		}
 		if !w.Cached {
 			v.rows = append(v.rows,
-				link("quota-refresh", "刷新实时配额", "立即从学校重新拉取已用量和上限（快捷键 r）", "bupt compute quota", func() { w.refreshStatus(false) }),
-				link("quota-req", "申请提高算力配额…", "提交配额调整申请", "bupt compute quota request", w.quotaRequests),
+				link("quota-refresh", "刷新配额", "同步最新用量与上限（r）", "bupt compute quota", w.refresh),
+				link("quota-req", "申请提额", "调整实例或算力上限", "bupt compute quota request", w.quotaRequests),
 			)
 		}
 	}
@@ -821,7 +872,7 @@ func (w *workspace) computeQuotaPresetView() content {
 		}))
 	}
 	if !w.Cached {
-		v.rows = append(v.rows, w.contextAction("新建常用配置", "保存机型或现有服务器的配置供下次复用", []string{"compute", "preset", "set"}))
+		v.rows = append(v.rows, w.contextAction("新建常用配置", "保存机型或现有服务器配置", []string{"compute", "preset", "set"}))
 	}
 	v.groups = w.moreComputeGroups()
 	return v

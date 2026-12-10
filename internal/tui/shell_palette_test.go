@@ -48,7 +48,7 @@ func TestMultiTabShellPreservesStacksMouseClicksAndCrossTabDirtyGuard(t *testing
 	// Drill 2 levels deep in Tab 2 (instance detail -> maintenance).
 	click(t, w, "101")
 	click(t, w, "maintenance")
-	if w.current().title != "更多操作与维护" {
+	if w.current().title != "更多维护" {
 		t.Fatalf("expected maintenance page, got %q", w.current().title)
 	}
 
@@ -59,7 +59,7 @@ func TestMultiTabShellPreservesStacksMouseClicksAndCrossTabDirtyGuard(t *testing
 	}
 	navType(w, "1")
 	navType(w, "2")
-	if w.current().title != "更多操作与维护" {
+	if w.current().title != "更多维护" {
 		t.Fatalf("switching tabs lost Tab 2 stack: got %q", w.current().title)
 	}
 
@@ -242,20 +242,20 @@ func TestSubTabBarMouseClickAndDirectChatEntryAndHumanFormatters(t *testing.T) {
 	s := w.screen.(tcell.SimulationScreen)
 	s.SetSize(112, 26)
 
-	// Tab 2: sub-tab bar renders 4 sub-tabs and responds to mouse click.
+	// Tab 2: sub-tab bar renders 5 sub-tabs and responds to mouse click.
 	w.switchTab(tabCompute)
 	w.draw()
-	if len(w.subTabHits) != 4 {
-		t.Fatalf("expected 4 compute sub-tabs, got %d", len(w.subTabHits))
+	if len(w.subTabHits) != 5 {
+		t.Fatalf("expected 5 compute sub-tabs, got %d", len(w.subTabHits))
 	}
 	subLine := navLine(w, w.subTabY)
-	for _, want := range []string{"我的服务器", "机型与报价", "后台任务", "配额与配置"} {
+	for _, want := range []string{"我的服务器", "算力池", "机型与报价", "后台任务", "配额与配置"} {
 		if !strings.Contains(subLine, want) {
 			t.Fatalf("compute sub-tab bar missing %q: %q", want, subLine)
 		}
 	}
-	// Click the 2nd sub-tab ("机型与报价").
-	catalogHit := w.subTabHits[1]
+	// Click the 3rd sub-tab ("机型与报价").
+	catalogHit := w.subTabHits[2]
 	w.mouse(tcell.NewEventMouse(catalogHit.left+1, w.subTabY, tcell.Button1, 0))
 	w.mouse(tcell.NewEventMouse(catalogHit.left+1, w.subTabY, tcell.ButtonNone, 0))
 	if w.current().command != "bupt compute catalog" {

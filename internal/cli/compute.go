@@ -121,7 +121,7 @@ func (a *app) computeCommand() (*cobra.Command, []*cobra.Command) {
 	repair := a.sshRepairCommand()
 	repair.Use = "prepare-ssh INSTANCE"
 	instances.AddCommand(advancedCommand(repair), advancedCommand(a.cloneCommand()), advancedCommand(a.resizeCommand()))
-	g.AddCommand(catalog, instances, storage, run, scheduler, billing, quota)
+	g.AddCommand(catalog, a.poolsCommand(), instances, storage, run, scheduler, billing, quota)
 	for _, c := range []*cobra.Command{a.featureCommand(), datasets, notices, llm, a.computeQuery("request", "平台申请与审批状态", "request"),
 		a.presetCommands(), a.leaseCommands(), a.taskCommands(), a.auditCommands(), a.snapshotCommands(), a.serviceCommands()} {
 		g.AddCommand(advancedCommand(c))

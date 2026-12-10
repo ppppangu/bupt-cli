@@ -16,15 +16,25 @@ import (
 
 type change struct {
 	title, method   string
+	submitLabel     string
 	args            []string
 	params          map[string]any
 	facts           []string
 	resources       []string
 	deleteName      string
+	confirmValue    string
 	confirmPrompt   string
 	confirmMismatch string
 	task            bool
 	afterSubmit     func()
+}
+
+func shortDeleteCode(id string) string {
+	runes := []rune(strings.TrimSpace(id))
+	if len(runes) <= 4 {
+		return string(runes)
+	}
+	return string(runes[len(runes)-4:])
 }
 
 func (w *workspace) terminalReview(title, detail string, args []string, action TerminalAction) {
@@ -74,17 +84,14 @@ func (w *workspace) review(op change) {
 		switch op.method {
 		case "instance.start", "instance.create", "instance.restore", "instance.restart":
 			if plan.Run == nil || plan.Run.Deadline.IsZero() {
-				return w.textContent("尚未取得托管截止时间，请返回核对时限。")
+				return w.textContent("未设置运行时长，请返回选择。")
 			}
 		}
 		if name, ok := params["name"].(string); ok {
-			lines = append(lines, "服务器名称  "+name)
+			lines = append(lines, "名称  "+name)
 		}
 		if len(plan.ResourceConstraints) == 0 {
 			lines = append(lines, op.resources...)
-			if params["resources"] != nil {
-				lines = append(lines, "完整资源组合以学校核定结果为准。")
-			}
 		} else {
 			for _, group := range orderedKeys(plan.ResourceConstraints) {
 				var hardware []string
@@ -101,7 +108,7 @@ func (w *workspace) review(op change) {
 					}
 				}
 				if len(hardware) != 0 {
-					label := "本次配置"
+					label := "配置"
 					if len(plan.ResourceConstraints) > 1 {
 						label = "节点组 " + group
 					}
@@ -114,16 +121,19 @@ func (w *workspace) review(op change) {
 			if _, ok := params["max_runtime"].(string); ok {
 				limit = "预计截止"
 			}
-			lines = append(lines, limit+"  "+moment(plan.Run.Deadline), "到期处理  "+label(plan.Run.Policy.Cleanup)+" · 自动续期 "+yes(plan.Run.Policy.AutoRenew))
+			lines = append(lines, limit+"  "+moment(plan.Run.Deadline)+" · 到期"+label(plan.Run.Policy.Cleanup))
 		}
 		if op.method == "instance.create" || op.method == "instance.restore" {
 			if plan.PointsPerDay == "" {
-				return w.textContent("尚未取得学校估价，请返回重新核对")
+				return w.textContent("暂未获取到日价，请返回重试。")
 			}
-			lines = append(lines, "学校估价  "+plan.PointsPerDay+" 积分/天", plan.BillingStart)
+			lines = append(lines, "日价  "+plan.PointsPerDay+" 积分/天")
+			if plan.BillingStart != "" {
+				lines = append(lines, plan.BillingStart)
+			}
 		}
 		v := content{fullWidth: true}
-		v.rows = append(v.rows, sectionHeader("review-info", "操作核对"))
+		v.rows = append(v.rows, sectionHeader("review-info", "配置摘要"))
 		for _, r := range w.textContent(strings.Join(lines, "\n")).rows {
 			r.kind = rowInfo
 			v.rows = append(v.rows, r)
@@ -133,24 +143,33 @@ func (w *workspace) review(op change) {
 		if destructive {
 			makeSubmit = dangerLink
 		}
-		submit := makeSubmit("submit", "确认"+op.title, "按 Enter 或 F2 提交已核对的操作", command, func() {
+		submitTitle := op.submitLabel
+		if submitTitle == "" {
+			submitTitle = "确认" + op.title
+		}
+		submit := makeSubmit("submit", submitTitle, "Enter 提交 · Esc 返回修改", command, func() {
 			if op.method == "instance.create" || op.method == "instance.restore" {
 				params["max_points_per_day"] = plan.PointsPerDay
 			}
 			if op.deleteName != "" {
 				promptText := op.confirmPrompt
 				if promptText == "" {
-					promptText = "输入服务器 ID " + op.deleteName + " 确认永久删除"
+					promptText = "输入 " + op.deleteName + " 确认删除"
 				}
 				mismatchText := op.confirmMismatch
 				if mismatchText == "" {
-					mismatchText = "服务器 ID 不匹配"
+					mismatchText = "输入不匹配，请输入 " + op.deleteName
+				}
+				sendVal := op.confirmValue
+				if sendVal == "" {
+					sendVal = op.deleteName
 				}
 				w.edit(promptText, "", func(input string) error {
-					if input != op.deleteName {
+					trimmed := strings.TrimSpace(input)
+					if trimmed != op.deleteName && trimmed != sendVal {
 						return fmt.Errorf("%s", mismatchText)
 					}
-					params["confirm"] = input
+					params["confirm"] = sendVal
 					w.submit(p, op, params)
 					return nil
 				})
@@ -158,9 +177,9 @@ func (w *workspace) review(op change) {
 				w.submit(p, op, params)
 			}
 		})
-		submit.verb = "确认" + op.title
-		backRow := navLink("back", "返回修改", "保留本次填写的内容", "", w.back)
-		v.rows = append(v.rows, sectionHeader("review-act", "确认操作"))
+		submit.verb = submitTitle
+		backRow := navLink("back", "返回修改", "", "", w.back)
+		v.rows = append(v.rows, sectionHeader("review-act", "确认提交"))
 		if destructive {
 			v.rows = append(v.rows, backRow, submit)
 		} else {
@@ -319,14 +338,27 @@ func (w *workspace) trackInstance(op change, ref string, task bool) {
 }
 func (w *workspace) endReview(i domain.Instance) {
 	id := string(i.ID)
-	w.review(change{title: "停止并释放算力", method: "down", args: []string{"compute", "lease", "end", id, "--cleanup", "release"}, params: map[string]any{"target": id, "cleanup": "release"}, facts: []string{i.Name + " · " + id, domain.BillingNoticeRelease}})
+	w.review(change{title: "停机并释放", submitLabel: "确认停机并释放", method: "down", args: []string{"compute", "lease", "end", id, "--cleanup", "release"}, params: map[string]any{"target": id, "cleanup": "release"}, facts: []string{i.Name + " · " + id, "停止计费，磁盘和环境保留在回收站。"}})
 }
 func (w *workspace) deleteReview(i domain.Instance) {
 	id := string(i.ID)
-	w.review(change{title: "永久删除服务器及磁盘", method: "instance.delete", args: []string{"compute", "instance", "delete", id, "--confirm", id}, params: map[string]any{"target": id}, facts: []string{i.Name + " · " + id, "平台将永久删除此服务器及其实例磁盘（不影响云端网盘）。"}, deleteName: string(i.ID), confirmPrompt: "输入服务器 ID " + id + " 确认永久删除", confirmMismatch: "服务器 ID 不匹配", task: true})
+	code := shortDeleteCode(id)
+	w.review(change{
+		title:           "永久删除",
+		submitLabel:     "确认永久删除",
+		method:          "instance.delete",
+		args:            []string{"compute", "instance", "delete", id, "--confirm", id},
+		params:          map[string]any{"target": id},
+		facts:           []string{i.Name + " · " + id, "永久清空服务器磁盘（不影响云端网盘），并释放 1 个实例名额。"},
+		deleteName:      code,
+		confirmValue:    id,
+		confirmPrompt:   "输入后 4 位 " + code + " 确认永久删除",
+		confirmMismatch: "输入不匹配，请输入后 4 位 " + code,
+		task:            true,
+	})
 }
 func (w *workspace) cancelReview(r domain.Run) {
-	w.review(change{title: "取消后台任务", method: "job.cancel", args: []string{"compute", "job", "cancel", r.ID}, params: map[string]any{"target": r.ID}, facts: []string{r.Name + " · " + r.ID, "任务终止后按当前托管策略清理 · " + label(r.Policy.Cleanup)}})
+	w.review(change{title: "取消后台任务", method: "job.cancel", args: []string{"compute", "job", "cancel", r.ID}, params: map[string]any{"target": r.ID}, facts: []string{r.Name + " · " + r.ID, "终止后按策略清理 · " + label(r.Policy.Cleanup)}})
 }
 
 func (w *workspace) field(key, title string, dest *string, placeholder string, changed ...func()) row {
@@ -431,10 +463,10 @@ func (w *workspace) jobForm(i domain.Instance) {
 		})
 		cmdRow.verb = "编辑命令"
 		v.rows = append(v.rows,
-			sectionHeader("job-cmd", "任务命令"),
+			sectionHeader("job-cmd", "运行命令"),
 			cmdRow,
 			sectionHeader("job-go", "提交"),
-			primaryLink("preview", "核对并提交后台任务", "提交后可在「后台任务」查看 stdout / stderr 日志", cmdline(args...), func() {
+			primaryLink("preview", "提交后台任务", "可在后台任务页查看日志", cmdline(args...), func() {
 				parsed, err := splitShellCommand(commandLine)
 				if err != nil {
 					w.notice = err.Error()
@@ -442,11 +474,11 @@ func (w *workspace) jobForm(i domain.Instance) {
 				}
 				if len(parsed) == 0 {
 					w.current().key = "cmd"
-					w.notice = "请先输入要运行的命令，例如 python train.py"
+					w.notice = "请先输入命令，例如 python train.py"
 					return
 				}
-				reviewFacts := append(slices.Clone(facts), "运行命令  "+commandLine)
-				w.review(change{title: "提交后台任务", method: "job.run", args: args, params: map[string]any{"target": id, "command": parsed, "detach": true, "inherit_policy": true}, facts: reviewFacts})
+				reviewFacts := append(slices.Clone(facts), "命令  "+commandLine)
+				w.review(change{title: "提交后台任务", submitLabel: "提交后台任务", method: "job.run", args: args, params: map[string]any{"target": id, "command": parsed, "detach": true, "inherit_policy": true}, facts: reviewFacts})
 			}),
 		)
 		return v

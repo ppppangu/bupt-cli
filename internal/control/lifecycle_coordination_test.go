@@ -319,6 +319,47 @@ func TestCancelQueueAllowedDuringPendingReserveQueuing(t *testing.T) {
 	}
 }
 
+func TestCreateAppQueuingAttachesInstanceIDBeforeCreateTaskCompletes(t *testing.T) {
+	c, school, _ := lifecycleController(t)
+	now := time.Now().UTC()
+	runID := "run-create-queuing"
+	createTaskID := TaskID("test", "create", runID+"/create")
+	school.snap.Instances = []domain.Instance{{
+		ID: "9901", Name: "frrsf", OwnerID: "7", UserID: "7", GroupID: "0", SpecID: "9",
+		State: "reserve_queuing", ReserveType: "auto", Reserved: false, OperateTaskID: createTaskID,
+		Nodes: []domain.Node{{ID: "40", Role: "workStation", Resources: map[string]any{"cpu": "8"}}},
+	}}
+	run := domain.Run{
+		ID: runID, Profile: "test", Name: "frrsf", Kind: "session", Phase: "create", State: "preparing",
+		CreatedInstance: true, LastTaskID: createTaskID,
+		Deadline: now.Add(30 * time.Minute), CreatedAt: now, UpdatedAt: now,
+		Policy: domain.RunPolicy{MaxRuntime: "30m", Cleanup: "release", StopGrace: "60s"},
+	}
+	if err := c.Store.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Vault.Put(runIntentKey(runID), runIntent{Operation: "create", Platform: lifecycleParams(map[string]any{"name": "frrsf", "spec_id": "9"})}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Store.PutTask(domain.TaskRecord{
+		ID: createTaskID, Profile: "test", Operation: "create", RunID: runID, State: "uncertain",
+		Request: domain.TaskRequest{ID: createTaskID, Type: "CreateAppTask", UserID: "7"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	progressed, err := c.advanceRun(t.Context(), runID)
+	if err != nil || !progressed {
+		t.Fatalf("expected advanceRun to attach queuing instance, progressed=%v err=%v", progressed, err)
+	}
+	got, err := c.Store.GetRun(runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.InstanceID != "9901" || got.Phase != "activate" || got.State != "reserve_queuing" {
+		t.Fatalf("unexpected run state after attaching queuing instance: %+v", got)
+	}
+}
+
 func TestInstanceEventsSeparatesSchoolReceiptsAndLocalHistory(t *testing.T) {
 	c, school, _ := lifecycleController(t)
 	fixtureActiveRun(t, c, school, false)

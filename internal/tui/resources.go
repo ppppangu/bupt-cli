@@ -136,9 +136,9 @@ func (w *workspace) templateList(create bool) {
 		}
 		live = online
 		if online {
-			fresh := "移动光标实时查询默认日价，按 r 立即刷新（实际库存以学校分配为准）"
+			fresh := "移动光标查日价 · 按 r 刷新"
 			if result.CatalogAt != nil && !result.CatalogAt.IsZero() {
-				fresh = "学校实时目录（" + result.CatalogAt.Local().Format("15:04:05") + "）· 移动光标查日价，按 r 刷新"
+				fresh = "已同步 " + result.CatalogAt.Local().Format("15:04:05") + " · 移动光标查日价，r 刷新"
 			}
 			v.facts = append(v.facts, fresh)
 		}
@@ -147,11 +147,11 @@ func (w *workspace) templateList(create bool) {
 			v.facts = append(v.facts, quotaLine)
 		}
 		if create && online && instanceFull {
-			v.facts = append(v.facts, "⚠ 实例配额已满（"+instTxt+"）：回收站中已停机的服务器也占名额，需先删除旧服务器或申请提额。")
+			v.facts = append(v.facts, "实例名额已满（"+instTxt+"），回收站旧机也占名额")
 			v.rows = append(v.rows,
-				sectionHeader("quota-full", "实例配额已满处理"),
-				navLink("quota-back-instances", "返回我的服务器（恢复或永久删除旧实例）", "进入已有服务器详情，可重新分配恢复或永久删除腾出名额", "bupt compute instance", w.back),
-				navLink("quota-request-up", "申请提高实例配额…", "向学校提交提高实例数量上限的申请", "bupt compute quota request", w.quotaRequests),
+				sectionHeader("quota-full", "名额已满"),
+				navLink("quota-back-instances", "返回我的服务器", "恢复旧机或永久删除腾出名额", "bupt compute instance", w.back),
+				navLink("quota-request-up", "申请提额", "提高实例数量上限", "bupt compute quota request", w.quotaRequests),
 			)
 		}
 		for _, pool := range result.Pools {
@@ -342,11 +342,11 @@ func (w *workspace) specPage(s domain.Spec) {
 		}
 		v.rows = append(v.rows, info("模板 ID", string(s.ID)))
 		v.rows = append(v.rows,
-			sectionHeader("spec-actions", "可用操作"),
-			primaryLink("create", "用此机型新建服务器…", "下一步填写名称、选择规格档位与运行时长", cmdline("instance", "create", "NAME", "--spec-id", string(s.ID)), func() { w.createForm(s, nil) }),
-			navLink("estimate-pick", "按档位查询日价", "直接选择学校提供的各规格档位并实时比价", cmdline("compute", "catalog", "estimate", "--spec-id", string(s.ID)), func() { w.specEstimatePicker(s) }),
-			link("estimate", "刷新默认日价", "重新查询默认配置每日积分", cmdline("compute", "catalog", "estimate", "--spec-id", string(s.ID)), func() { w.loadDraftQuote(quote) }),
-			w.contextAction("保存为常用配置", "命名后下次开卡直接复用", []string{"compute", "preset", "set"}, "--spec-id="+string(s.ID)),
+			sectionHeader("spec-actions", "操作"),
+			primaryLink("create", "用此机型新建服务器", "选规格档位与时长", cmdline("instance", "create", "NAME", "--spec-id", string(s.ID)), func() { w.createForm(s, nil) }),
+			navLink("estimate-pick", "按档位查日价", "切换各档位实时比价", cmdline("compute", "catalog", "estimate", "--spec-id", string(s.ID)), func() { w.specEstimatePicker(s) }),
+			link("estimate", "刷新日价", "", cmdline("compute", "catalog", "estimate", "--spec-id", string(s.ID)), func() { w.loadDraftQuote(quote) }),
+			w.contextAction("保存为常用配置", "下次开卡直接复用", []string{"compute", "preset", "set"}, "--spec-id="+string(s.ID)),
 		)
 		if s.Description != "" {
 			v.rows = append(v.rows, navLink("desc", "查看机型说明", s.Description, cmd, func() { w.textPage("模板说明", cmd, s.Description) }))

@@ -120,6 +120,27 @@ func demoReply(method string, p map[string]any) (any, error) {
 			Capacity:    []domain.Capacity{{Scope: "个人", Resource: "GPU", Used: fptr(2), Limit: fptr(4), Unit: "卡"}, {Scope: "个人", Resource: "CPU", Used: fptr(12), Limit: fptr(32), Unit: "核"}, {Scope: "个人", Resource: "存储", Used: fptr(240), Limit: fptr(500), Unit: "GiB"}, {Scope: "项目", Resource: "算力积分", Used: fptr(36.5), Limit: fptr(100), Unit: "分/天"}},
 			QuotaSource: "学校", Pools: demoPools, CatalogSource: "live", CatalogAt: &[]time.Time{time.Now().Add(-9 * time.Minute)}[0],
 		}, nil
+	case "pools.list":
+		now := time.Now()
+		return domain.ComputePoolsReport{
+			ObservedAt: now,
+			Pools: []domain.ComputePool{
+				{
+					ID: "1216630361178131", Name: "instance", DisplayName: "普惠1号资源池",
+					HostNodes: []domain.ComputePoolHost{
+						{ID: "1", Hostname: "n1", State: "online", CPU: 128, CPUIdle: 16, MemoryMiB: 515752, MemoryIdleMiB: 85672, ReservedMemMiB: 10240, GPUForContainer: 800, GPUForContainerIdle: 100},
+						{ID: "2", Hostname: "n2", State: "online", Drained: true, CPU: 128, CPUIdle: 16, MemoryMiB: 515752, MemoryIdleMiB: 85672, ReservedMemMiB: 10240, GPUForContainer: 800, GPUForContainerIdle: 100},
+					},
+					Summary: domain.ComputePoolSummary{
+						TotalHosts: 2, OnlineHosts: 2, DrainedHosts: 1,
+						TotalGPU: 1600, SchedulableGPU: 800, IdleGPU: 100,
+						TotalCPU: 256, SchedulableCPU: 128, IdleCPU: 16,
+						SchedulableMemMiB: 505512, IdleMemMiB: 75432,
+						AllocatedCount: 7, QueuingCount: 0, NextReleaseAt: now.Add(20 * time.Minute).Unix(),
+					},
+				},
+			},
+		}, nil
 	case "spec.estimate":
 		return map[string]any{"points_per_day": 84.5}, nil
 	case "spec.show":

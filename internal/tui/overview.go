@@ -16,7 +16,7 @@ import (
 
 var stateLabels = map[string]string{
 	"authenticated": "已登录", "expired": "已过期", "blocked_by_gateway": "等待 WebVPN", "not_checked": "未检查", "unknown": "未知", "action_required": "需要认证",
-	"running": "运行中", "ssh_preparing": "正在验证 SSH", "create_pending": "创建待核对", "reserve_queuing": "等待分配算力", "restoring": "正在分配算力", "queuing": "正在排队", "restart_failed": "重启待处理", "starting": "启动中", "stopping": "停止中", "stopped": "已停止", "ready": "就绪", "released": "已释放", "allocated": "已分配", "preparing": "准备中", "pending": "等待中", "failed": "失败", "complete": "完成", "completed": "完成", "cancelled": "已取消", "rejected": "已拒绝", "uncertain": "待核对", "cleanup_pending": "等待清理", "approved": "已批准", "pending_approval": "等待审批", "session": "服务器周期", "allocation": "资源申请", "job": "后台任务", "direct": "直连", "relay": "中继", "release": "停止并释放算力", "stop": "仅停机（继续计费）", "none": "保留运行", "delete": "永久删除", "ip_changed": "出口 IP 已变化",
+	"running": "运行中", "ssh_preparing": "配置 SSH 中", "create_pending": "提交创建中", "reserve_queuing": "排队分配中", "restoring": "分配算力中", "queuing": "排队中", "restart_failed": "重启失败", "starting": "启动中", "stopping": "停机中", "stopped": "已停机", "ready": "就绪", "released": "已释放", "allocated": "已分配", "preparing": "准备中", "pending": "等待中", "failed": "失败", "complete": "完成", "completed": "完成", "cancelled": "已取消", "rejected": "已拒绝", "uncertain": "等待回执", "cleanup_pending": "清理中", "approved": "已批准", "pending_approval": "待审批", "session": "服务器周期", "allocation": "算力申请", "job": "后台任务", "direct": "直连", "relay": "中继", "release": "停机并释放", "stop": "仅停机（继续计费）", "none": "保持运行", "delete": "永久删除", "ip_changed": "出口 IP 已变化",
 }
 
 func label(s string) string {
@@ -179,22 +179,22 @@ func instanceComputeState(i domain.Instance) string {
 func instanceHeroStatus(i domain.Instance, sshState string) string {
 	switch {
 	case isInstanceTransitioning(i.State):
-		return label(i.State) + "（学校处理中 · 按 r 刷新）"
+		return label(i.State) + " · 按 r 刷新"
 	case i.State == "running":
 		return fmt.Sprintf("运行中 · %s · SSH %s", instanceComputeState(i), label(sshState))
 	case (i.State == "stopped" || i.State == "approved") && (i.Reserved || i.ReserveType == "no"):
-		return "已停机 · 占卡继续计费"
+		return "已停机 · 占卡计费中"
 	case i.State == "stopped" && !i.Reserved:
-		return "回收站（已停止并已释放 · 不计费 · 仍占 1 个实例名额）"
+		return "回收站 · 已释放不计费（占 1 个实例名额）"
 	default:
 		return fmt.Sprintf("%s · %s", label(i.State), instanceComputeState(i))
 	}
 }
 
 func (w *workspace) instances() content {
-	v := content{split: true, empty: "当前账号暂无服务器。开卡后会分配 GPU/CPU 并开始计费，用完记得「停止并释放算力」即可停计费。"}
+	v := content{split: true, empty: "暂无服务器，按 n 新建。"}
 	if w.hasReport && !w.report.SnapshotAvailable && w.report.Source != "live" && len(w.report.Instances) == 0 {
-		v.empty = "尚无服务器状态，请先到「5 " + navigation.AccountTitle + "」登录学校账号。"
+		v.empty = "请先在「5 " + navigation.AccountTitle + "」登录学校账号。"
 	}
 	var topParts []string
 	if compBal, _ := w.effectiveComputeBalance(); compBal != nil {
@@ -208,7 +208,7 @@ func (w *workspace) instances() content {
 		v.facts = append(v.facts, strings.Join(topParts, "  ·  "))
 	}
 	if instanceFull {
-		v.facts = append(v.facts, "⚠ 实例配额已满（"+instTxt+"）：回收站中旧服务器也占名额；点进旧机可删除，或切到「配额与配置」申请提额。")
+		v.facts = append(v.facts, "实例名额已满（"+instTxt+"）：回收站旧机也占名额，可删旧机或提额")
 	}
 	now := time.Now()
 	var serverRows []row
@@ -227,19 +227,19 @@ func (w *workspace) instances() content {
 		var detail []string
 		switch {
 		case isInstanceTransitioning(i.State):
-			detail = []string{label(i.State) + "（进行中）"}
+			detail = []string{label(i.State)}
 			if run != nil && run.Phase == "cleanup" {
-				detail = []string{label(i.State) + " · 正在清理"}
+				detail = []string{label(i.State) + " · 清理中"}
 			}
 		case i.State == "running":
 			detail = []string{"SSH " + label(sshState), expiry, "运行中", res}
 		case (i.State == "stopped" || i.State == "approved") && (i.Reserved || i.ReserveType == "no"):
-			detail = []string{"已停机（占卡继续计费）"}
+			detail = []string{"已停机 · 仍计费"}
 			if !i.ExpiresAt.IsZero() || run != nil {
 				detail = append(detail, expiry)
 			}
 		case i.State == "stopped" && !i.Reserved:
-			detail = []string{"已停止 · 已释放（回收站）"}
+			detail = []string{"回收站 · 已释放"}
 		default:
 			detail = []string{label(i.State), res}
 		}
@@ -291,9 +291,9 @@ func (w *workspace) instances() content {
 		if len(serverRows) == 0 && len(quickRows) == 0 {
 			v.facts = append(v.facts, v.empty)
 		}
-		newDetail := "选机型查实时日价，选择题选配置与时长（快捷键 n）"
+		newDetail := "选机型与规格（n）"
 		if instanceFull {
-			newDetail = "实例配额 " + instTxt + " 已满 · 创建前请先删除旧机或申请提额（快捷键 n）"
+			newDetail = "实例名额 " + instTxt + " 已满，先删旧机或提额（n）"
 		}
 		newRow := primaryLink("new", "新建服务器", newDetail, "bupt compute catalog", w.chooseTemplate)
 		newRow.forward = true
@@ -497,6 +497,14 @@ func (w *workspace) instanceContent(p *page) content {
 					if r.InstanceID != "" {
 						p.instanceID = r.InstanceID
 						p.command = cmdline("compute", "instance", "show", string(r.InstanceID))
+					} else if p.instanceID == "" && r.LastTaskID != "" {
+						for _, inst := range w.report.Instances {
+							if inst.OperateTaskID == r.LastTaskID {
+								p.instanceID = inst.ID
+								p.command = cmdline("compute", "instance", "show", string(inst.ID))
+								break
+							}
+						}
 					}
 					state = label(r.State)
 					runFailed = r.State == "failed"
@@ -543,7 +551,11 @@ func (w *workspace) instanceContent(p *page) content {
 		} else {
 			progress = append(progress, "当前快照中没有此实例。")
 		}
-		rows = append(rows, link("refresh", "刷新实例状态", "", "", w.refresh))
+		refreshDetail := "按 r 同步最新状态"
+		if w.report.Source == "live" && !w.report.CheckedAt.IsZero() {
+			refreshDetail = "上次同步 " + w.report.CheckedAt.Local().Format("15:04:05") + "（r）"
+		}
+		rows = append(rows, link("refresh", "刷新状态", refreshDetail, "", w.refresh))
 		return content{facts: progress, incident: issue, rows: rows}
 	}
 	if i.Name != "" {
@@ -640,33 +652,33 @@ func (w *workspace) instanceContent(p *page) content {
 			if sshState == "ready" {
 				if !ideHotkeyUsed && len(i.Nodes) == 1 && i.Nodes[0].ID != "" {
 					nodeID := string(i.Nodes[0].ID)
-					fwd := withHotkey(link("forward", "转发端口到本机", "输入端口号（如 8888 / 6006）直接映射到本机", cmdline("forward", "--node", nodeID, "--", string(id), "PORT"), func() {
+					fwd := withHotkey(link("forward", "端口转发", "映射端口到本机（如 8888 / 6006）", cmdline("forward", "--node", nodeID, "--", string(id), "PORT"), func() {
 						w.promptPortForward(string(id), nodeID)
 					}), 'f')
 					fwd.verb = "转发"
 					connectRows = append(connectRows, fwd)
 				}
-				up := withHotkey(link("upload", "上传文件到此服务器", "本机 → 服务器本地盘（大数据集建议放云端网盘）", cmdline("cp", "LOCAL", string(id)+":PATH"), func() { w.uploadToInstance(i) }), 'u')
+				up := withHotkey(link("upload", "上传文件", "本机传到服务器本地盘", cmdline("cp", "LOCAL", string(id)+":PATH"), func() { w.uploadToInstance(i) }), 'u')
 				up.verb = "上传"
 				connectRows = append(connectRows, up)
 			}
 			if i.Managed {
-				jobRow := withHotkey(navLink("job", "提交后台任务", "输入一行命令后台运行，断网不中断", cmdline("compute", "job", "run", "--instance", string(id), "--", "COMMAND"), func() { w.jobForm(i) }), 't')
+				jobRow := withHotkey(navLink("job", "运行后台命令", "断网不中断，可看日志", cmdline("compute", "job", "run", "--instance", string(id), "--", "COMMAND"), func() { w.jobForm(i) }), 't')
 				jobRow.verb = "提任务"
 				workRows = append(workRows, jobRow)
 			}
 		}
 		switch {
 		case (i.State == "stopped" || i.State == "approved") && (i.Reserved || i.ReserveType == "no"):
-			start := primaryLink("start", "启动并准备 SSH", "核对时长和到期处理，启动服务器", "bupt compute instance start "+quoteArg(w.instanceName(i)), func() { w.startForm(i) })
+			start := primaryLink("start", "启动服务器", "启动并配置 SSH", "bupt compute instance start "+quoteArg(w.instanceName(i)), func() { w.startForm(i) })
 			start.verb = "启动"
 			if len(connectRows) == 0 {
 				start = withHotkey(start, 's')
 			}
 			lifeRows = append(lifeRows, start)
 		case i.State == "stopped" && !i.Reserved:
-			const title = "重新分配算力并恢复"
-			restore := navLink("restore", title, "核价分配后可启动并连接 SSH，原磁盘与环境保留", cmdline("compute", "instance", "restore", string(i.ID)), func() {
+			const title = "恢复服务器"
+			restore := navLink("restore", title, "重新分配算力，保留磁盘和环境", cmdline("compute", "instance", "restore", string(i.ID)), func() {
 				policy := w.Config.Policy
 				if preset, ok := w.Config.Presets[w.Config.DefaultPreset]; ok {
 					policy = preset.Policy
@@ -677,38 +689,39 @@ func (w *workspace) instanceContent(p *page) content {
 			lifeRows = append(lifeRows, restore)
 			if len(i.Nodes) == 1 && i.SpecID != "" {
 				n := i.Nodes[0]
-				lifeRows = append(lifeRows, navLink("resize-direct", "调整规格档位", "在回收站直接切换 GPU / CPU / 内存档位（无需重新装环境）", cmdline("compute", "instance", "resize", "--node="+string(n.ID), string(id)), func() {
+				lifeRows = append(lifeRows, navLink("resize-direct", "调整规格", "切换 GPU / CPU / 内存档位", cmdline("compute", "instance", "resize", "--node="+string(n.ID), string(id)), func() {
 					w.resizeNodeForm(i, n)
 				}))
 			}
 		}
 	}
 	if run != nil {
-		workRows = append(workRows, navLink("progress", "查看当前运行进度", label(run.State)+" · 查看托管期限与执行状态", cmdline("status", run.ID), func() { w.runPage(run.ID) }))
+		workRows = append(workRows, navLink("progress", "当前运行进度", label(run.State), cmdline("status", run.ID), func() { w.runPage(run.ID) }))
 	}
 	var lifeContent content
 	w.lifecycleRows(&lifeContent, i)
 	lifeRows = append(lifeRows, lifeContent.rows...)
 	if !w.Cached && i.State == "running" && run != nil {
 		rCopy := *run
-		lifeRows = append(lifeRows, link("renew-lease", "申请延长时长…", "向学校申请延长当前服务器的预留使用时间", cmdline("compute", "lease", "renew", rCopy.ID, "--duration", "2h"), func() {
+		lifeRows = append(lifeRows, link("renew-lease", "延长时长", "向平台申请延期", cmdline("compute", "lease", "renew", rCopy.ID, "--duration", "2h"), func() {
 			w.pickRuntimeDuration("选择延长时长", "2h", func(dur string) {
 				if strings.TrimSpace(dur) == "" {
 					return
 				}
 				w.review(change{
-					title:  "申请延长时长",
-					method: "lease.renew",
-					params: map[string]any{"target": rCopy.ID, "duration": dur},
-					args:   []string{"compute", "lease", "renew", rCopy.ID, "--duration", dur},
-					facts:  []string{i.Name + " · " + rCopy.ID, "申请延长 " + dur + " · 等待学校处理"},
-					task:   true,
+					title:       "延长时长",
+					submitLabel: "提交延期申请",
+					method:      "lease.renew",
+					params:      map[string]any{"target": rCopy.ID, "duration": dur},
+					args:        []string{"compute", "lease", "renew", rCopy.ID, "--duration", dur},
+					facts:       []string{i.Name + " · " + rCopy.ID, "申请延长 " + dur},
+					task:        true,
 				})
 			})
 		}))
 	}
 	if !w.Cached && i.State == "stopped" && !i.Reserved {
-		del := dangerLink("delete", "永久删除服务器及磁盘…", "彻底清除磁盘数据并释放 1 个实例名额（需输入服务器 ID 确认）", cmdline("instance", "delete", string(id)), func() { w.deleteReview(i) })
+		del := dangerLink("delete", "永久删除", "清空磁盘并释放名额（输后 4 位确认）", cmdline("instance", "delete", string(id)), func() { w.deleteReview(i) })
 		del.verb = "删除"
 		lifeRows = append(lifeRows, del)
 	}
@@ -718,38 +731,47 @@ func (w *workspace) instanceContent(p *page) content {
 		})
 	}
 	if isInstanceTransitioning(i.State) {
-		workRows = append(workRows, link("refresh-state", "刷新服务器状态", "立即向学校核对最新进度（快捷键 r）", "", w.refresh))
+		refreshDetail := "按 r 同步最新状态"
+		if w.report.Source == "live" && !w.report.CheckedAt.IsZero() {
+			refreshDetail = "上次同步 " + w.report.CheckedAt.Local().Format("15:04:05") + "（r）"
+		}
+		workRows = append(workRows, link("refresh-state", "刷新状态", refreshDetail, "", w.refresh))
+		if !w.Cached && strings.Contains(i.State, "queu") {
+			workRows = append(workRows, navLink("pool-queue", "查看算力池排队", "查看当前排位与最快释放时间", "bupt compute pools", func() {
+				w.poolDetailPage("", "")
+			}))
+		}
 	}
 
-	hist := withHotkey(navLink("history", "任务与期限记录", "本服务器的后台任务、清理策略和历史记录", cmdline("status", string(id)), func() { w.runsPage(id, false) }), 'l')
+	hist := withHotkey(navLink("history", "运行记录", "后台任务与历史周期", cmdline("status", string(id)), func() { w.runsPage(id, false) }), 'l')
 	hist.verb = "记录"
-	bill := withHotkey(navLink("billing", "查看服务器费用", "查看此服务器的计费时长与学校实扣记录", "bupt compute usage", func() { w.instanceBills(i) }), 'b')
+	bill := withHotkey(navLink("billing", "费用明细", "计费时长与实扣积分", "bupt compute usage", func() { w.instanceBills(i) }), 'b')
 	bill.verb = "费用"
 	inspectRows = append(inspectRows, bill, hist)
 	for _, n := range i.Nodes {
-		inspectRows = append(inspectRows, navLink("node/"+string(n.ID), "节点与端口 · "+n.Name, resourceSummary(n.Resources)+" · 快照/改配/服务端口/SFTP", cmd, func() { w.nodePage(i, n) }))
+		inspectRows = append(inspectRows, navLink("node/"+string(n.ID), "节点 "+n.Name, resourceSummary(n.Resources)+" · 端口/快照/改配", cmd, func() { w.nodePage(i, n) }))
 	}
-	inspectRows = append(inspectRows, navLink("maintenance", "更多操作与维护", "操作回执、保存为常用配置、纳入托管与克隆", "bupt help instance", func() {
-		w.local("更多操作与维护", "bupt help instance", func() content {
+	inspectRows = append(inspectRows, navLink("maintenance", "更多维护", "回执、常用配置、托管与克隆", "bupt help instance", func() {
+		w.local("更多维护", "bupt help instance", func() content {
 			current, ok := w.instance(id)
 			if !ok {
 				return content{empty: "当前快照中已找不到此服务器。"}
 			}
-			maintenance := content{rows: []row{navLink("receipts", "平台操作记录", "查看与此服务器相关的审批和执行回执", "bupt compute task ls", func() { w.scopedTasks(id) })}}
+			maintenance := content{rows: []row{navLink("receipts", "平台操作记录", "审批与执行回执", "bupt compute task ls", func() { w.scopedTasks(id) })}}
 			if !w.Cached {
 				target := string(current.ID)
 				maintenance.rows = append(maintenance.rows,
-					w.contextAction("事件日志", "查看该服务器的事件记录", []string{"compute", "instance", "events"}, target),
-					w.contextAction("等待状态变更", "等待服务器进入指定状态", []string{"compute", "instance", "wait"}, target),
+					w.contextAction("事件日志", "服务器事件记录", []string{"compute", "instance", "events"}, target),
+					w.contextAction("等待状态变更", "等待进入指定状态", []string{"compute", "instance", "wait"}, target),
 				)
 				if len(current.Nodes) == 1 {
-					maintenance.rows = append(maintenance.rows, w.contextAction("保存为常用配置", "命名后下次开卡可直接复用", []string{"compute", "preset", "set"}, "--from="+target))
+					maintenance.rows = append(maintenance.rows, w.contextAction("保存为常用配置", "下次开卡直接复用", []string{"compute", "preset", "set"}, "--from="+target))
 				}
 				if !current.Managed {
-					maintenance.rows = append(maintenance.rows, w.contextAction("纳入托管期限", "为手动开的机器设置时限和自动释放", []string{"compute", "instance", "adopt"}, target))
+					maintenance.rows = append(maintenance.rows, w.contextAction("纳入托管", "设置时限与自动释放", []string{"compute", "instance", "adopt"}, target))
 				}
 				if len(current.Nodes) == 1 && current.Nodes[0].Type == "qemu" && (current.State == "stopped" || current.State == "approved") {
-					maintenance.rows = append(maintenance.rows, w.contextAction("克隆服务器", "按此服务器克隆一台新机器", []string{"compute", "instance", "clone"}, target))
+					maintenance.rows = append(maintenance.rows, w.contextAction("克隆服务器", "复制一台新机器", []string{"compute", "instance", "clone"}, target))
 				}
 			}
 			return maintenance
@@ -767,7 +789,7 @@ func (w *workspace) instanceContent(p *page) content {
 		infoRows = append(infoRows, info("托管期限", moment(run.CreatedAt)+" 起 · "+runDeadline(*run)))
 	}
 	if mounts := instanceStoragePaths(i); len(mounts) > 0 {
-		infoRows = append(infoRows, info("挂载磁盘/网盘", strings.Join(mounts, " · ")))
+		infoRows = append(infoRows, info("挂载路径", strings.Join(mounts, " · ")))
 	}
 
 	appendGroup := func(key, title string, items []row) {
@@ -777,17 +799,17 @@ func (w *workspace) instanceContent(p *page) content {
 		v.rows = append(v.rows, sectionHeader(key, title))
 		v.rows = append(v.rows, items...)
 	}
-	appendGroup("connect", "连接与使用", connectRows)
-	appendGroup("work", "后台任务与进度", workRows)
-	lifeTitle := "开关与释放"
+	appendGroup("connect", "连接", connectRows)
+	appendGroup("work", "任务与进度", workRows)
+	lifeTitle := "电源与释放"
 	if i.State == "stopped" && !i.Reserved {
-		lifeTitle = "恢复、改配与删除"
+		lifeTitle = "恢复与管理"
 	} else if isInstanceTransitioning(i.State) {
-		lifeTitle = "排队与取消"
+		lifeTitle = "排队中"
 	}
 	appendGroup("lifecycle", lifeTitle, lifeRows)
-	appendGroup("inspect", "费用、节点与维护", inspectRows)
-	appendGroup("server-info", "服务器信息", infoRows)
+	appendGroup("inspect", "节点与账单", inspectRows)
+	appendGroup("server-info", "基本信息", infoRows)
 	return v
 }
 func quoteArg(s string) string { return strings.TrimPrefix(cmdline(s), "bupt ") }

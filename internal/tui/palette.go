@@ -176,6 +176,8 @@ func (w *workspace) buildPaletteEntries() []paletteEntry {
 
 	add("nav/instances", "算力服务器", "我的服务器", "查看服务器状态、SSH、计费与到期时间", "instance server 实例 服务器 裸算力", "bupt compute instance",
 		jumpSub(tabCompute, "instances"))
+	add("nav/pools", "算力服务器", "算力池", "查看学校各算力池实时空闲 GPU/CPU 与排队情况", "pool gpu queue 算力池 资源池 空闲 排队", "bupt compute pools",
+		jumpSub(tabCompute, "pools"))
 	add("nav/jobs", "算力服务器", "后台任务与记录", "查看后台训练任务日志、运行周期与操作回执", "job logs 作业 任务 日志 回执", "bupt compute job ls",
 		jumpSub(tabCompute, "jobs"))
 	if !w.Cached {

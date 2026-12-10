@@ -55,78 +55,82 @@ func (w *workspace) runsPage(instance domain.ID, jobsOnly bool) {
 func (w *workspace) runPage(id string) {
 	cmd := cmdline("compute", "job", "show", id)
 	var p *page
-	// This one local read associates the receipt, recorded instance and
-	// verified per-node SSH routes without starting a school login or probe.
-	p = queryPage(w, "运行详情", cmd, "status.get", map[string]any{"cached": true, "target": id}, false, func(snapshot domain.StatusReport) content {
-		at := slices.IndexFunc(snapshot.Runs, func(r domain.Run) bool { return r.ID == id })
-		if at < 0 {
-			p.watch = false
-			return content{empty: "当前账号没有这条运行记录。"}
+	p = &page{title: "运行详情", command: cmd, queryMethod: "status.get", load: func(ctx context.Context) (func() content, error) {
+		var snapshot domain.StatusReport
+		if err := w.Backend.Call(ctx, "status.get", map[string]any{"cached": true, "target": id}, &snapshot); err != nil {
+			return nil, err
 		}
-		r := snapshot.Runs[at]
-		p.watch = active(r) && !w.Cached
-		v := content{facts: []string{r.Name + " · " + label(r.State)}}
-		idx := slices.IndexFunc(snapshot.Instances, func(i domain.Instance) bool { return i.ID != "" && i.ID == r.InstanceID })
-		if r.Kind == "job" && r.JobName != "" {
-			v.facts = append(v.facts, "任务  "+r.JobName)
-		}
-		if r.LastError != "" {
-			v.facts = append(v.facts, "运行诊断  "+r.LastError)
-			if hint := explainTaskError(r.LastError); hint != "" {
-				v.facts = append(v.facts, hint)
+		return func() content {
+			at := slices.IndexFunc(snapshot.Runs, func(r domain.Run) bool { return r.ID == id })
+			if at < 0 {
+				p.watch = false
+				return content{empty: "当前账号没有这条运行记录。"}
 			}
-		}
-		v.rows = append(v.rows, sectionHeader("run-info", "运行信息"))
-		if r.ExitCode != nil {
-			v.rows = append(v.rows, info("退出码", fmt.Sprint(*r.ExitCode)))
-		}
-		v.rows = append(v.rows,
-			info("截止时间", moment(r.Deadline)),
-			info("到期处理", label(r.Policy.Cleanup)+" · "+label(r.CleanupState)),
-			info("运行记录 ID", r.ID),
-		)
-		var prog content
-		if r.Kind != "job" && active(r) {
-			w.runProgress(&prog, p, snapshot, r, idx)
-			v.facts = append(v.facts, prog.facts...)
-		}
-		var actions []row
-		if r.Kind == "job" && !w.Cached {
-			actions = append(actions,
-				primaryLink("stdout", "查看标准输出（stdout）", "查看程序标准输出日志", cmdline("compute", "job", "logs", id, "--stream", "stdout"), func() { w.logs(id, "stdout") }),
-				navLink("stderr", "查看错误输出（stderr）", "查看程序标准错误日志", cmdline("compute", "job", "logs", id, "--stream", "stderr"), func() { w.logs(id, "stderr") }),
+			r := snapshot.Runs[at]
+			p.watch = active(r) && !w.Cached
+			v := content{facts: []string{r.Name + " · " + label(r.State)}}
+			idx := slices.IndexFunc(snapshot.Instances, func(i domain.Instance) bool { return i.ID != "" && i.ID == r.InstanceID })
+			if r.Kind == "job" && r.JobName != "" {
+				v.facts = append(v.facts, "任务  "+r.JobName)
+			}
+			if r.LastError != "" {
+				v.facts = append(v.facts, "诊断  "+r.LastError)
+				if hint := explainTaskError(r.LastError); hint != "" {
+					v.facts = append(v.facts, hint)
+				}
+			}
+			v.rows = append(v.rows, sectionHeader("run-info", "运行信息"))
+			if r.ExitCode != nil {
+				v.rows = append(v.rows, info("退出码", fmt.Sprint(*r.ExitCode)))
+			}
+			v.rows = append(v.rows,
+				info("截止时间", moment(r.Deadline)),
+				info("到期处理", label(r.Policy.Cleanup)+" · "+label(r.CleanupState)),
+				info("运行 ID", r.ID),
 			)
-		}
-		actions = append(actions, prog.rows...)
-		if r.InstanceID != "" {
-			actions = append(actions, navLink("instance", "查看所属服务器", r.Name, cmdline("compute", "instance", "show", string(r.InstanceID)), func() {
-				w.instancePage(r.InstanceID)
-				w.refreshStatus(false)
-			}))
-		}
-		if active(r) {
-			actions = append(actions, navLink("lease", "查看或调整期限", "时限、清理方式与续期状态", cmdline("compute", "lease", "status", r.ID), func() { w.leasePage(r) }))
-		}
-		if r.LastTaskID != "" {
-			actions = append(actions, navLink("receipt", "查看最近操作记录", r.LastTaskID, cmdline("compute", "task", "show", r.LastTaskID), func() { w.taskPage(r.LastTaskID) }))
-		}
-		if active(r) && !w.Cached {
-			if r.Kind == "job" {
-				actions = append(actions,
-					w.contextAction("实时查看输出", "在前台持续跟随标准输出", []string{"compute", "job", "attach"}, id),
-					w.contextAction("等待任务结束", "等待并取得任务退出状态", []string{"compute", "job", "wait"}, id),
-					w.contextAction("调整运行与清理策略", "设置托管时限、续期与到期清理方式", []string{"compute", "job", "update"}, id),
-					dangerLink("cancel", "取消后台任务…", "终止任务并按当前托管策略清理", cmdline("compute", "job", "cancel", id), func() { w.cancelReview(r) }))
-			} else {
-				actions = append(actions, w.contextAction("等待托管状态", "选择完成条件", []string{"compute", "lease", "wait"}, id))
+			var prog content
+			if r.Kind != "job" && active(r) {
+				w.runProgress(&prog, p, snapshot, r, idx)
+				v.facts = append(v.facts, prog.facts...)
 			}
-		}
-		if len(actions) > 0 {
-			v.rows = append(v.rows, sectionHeader("run-actions", "日志与操作"))
-			v.rows = append(v.rows, actions...)
-		}
-		return v
-	})
+			var actions []row
+			if r.Kind == "job" && !w.Cached {
+				actions = append(actions,
+					primaryLink("stdout", "标准输出（stdout）", "", cmdline("compute", "job", "logs", id, "--stream", "stdout"), func() { w.logs(id, "stdout") }),
+					navLink("stderr", "错误输出（stderr）", "", cmdline("compute", "job", "logs", id, "--stream", "stderr"), func() { w.logs(id, "stderr") }),
+				)
+			}
+			actions = append(actions, prog.rows...)
+			if r.InstanceID != "" {
+				actions = append(actions, navLink("instance", "所属服务器", r.Name, cmdline("compute", "instance", "show", string(r.InstanceID)), func() {
+					w.instancePage(r.InstanceID)
+					w.refreshStatus(false)
+				}))
+			}
+			if active(r) {
+				actions = append(actions, navLink("lease", "期限与续期", "查看或调整截止时间", cmdline("compute", "lease", "status", r.ID), func() { w.leasePage(r) }))
+			}
+			if r.LastTaskID != "" {
+				actions = append(actions, navLink("receipt", "操作回执", r.LastTaskID, cmdline("compute", "task", "show", r.LastTaskID), func() { w.taskPage(r.LastTaskID) }))
+			}
+			if active(r) && !w.Cached {
+				if r.Kind == "job" {
+					actions = append(actions,
+						w.contextAction("实时输出", "前台跟随 stdout", []string{"compute", "job", "attach"}, id),
+						w.contextAction("等待结束", "等待退出状态", []string{"compute", "job", "wait"}, id),
+						w.contextAction("调整策略", "修改时限与清理方式", []string{"compute", "job", "update"}, id),
+						dangerLink("cancel", "取消后台任务", "终止并按策略清理", cmdline("compute", "job", "cancel", id), func() { w.cancelReview(r) }))
+				} else {
+					actions = append(actions, w.contextAction("等待状态", "等待到达指定状态", []string{"compute", "lease", "wait"}, id))
+				}
+			}
+			if len(actions) > 0 {
+				v.rows = append(v.rows, sectionHeader("run-actions", "日志与操作"))
+				v.rows = append(v.rows, actions...)
+			}
+			return v
+		}, nil
+	}}
 	w.push(p)
 }
 
@@ -189,7 +193,7 @@ func (w *workspace) runProgress(v *content, p *page, report domain.StatusReport,
 		v.facts = append(v.facts, "控制器正在核对实例和节点状态")
 	}
 	if !w.Cached && len(v.rows) == 0 {
-		v.rows = append(v.rows, link("progress", "刷新准备进度", "此页也会自动更新", p.command, func() { w.fetchPage(p, false) }))
+		v.rows = append(v.rows, link("progress", "刷新进度", "按 r 同步最新状态", p.command, w.refresh))
 	}
 }
 

@@ -188,7 +188,7 @@ func TestRuntimeAndCleanupPickers(t *testing.T) {
 
 	// Cleanup mode opens choice picker instead of opaque cycling.
 	click(t, w, "cleanup")
-	if w.current().title != "选择到期自动处理" {
+	if w.current().title != "到期处理" {
 		t.Fatalf("expected cleanup picker, got %q", w.current().title)
 	}
 	click(t, w, "stop")
@@ -201,6 +201,8 @@ func TestQuotaFullBannerAndTask1100Diagnostics(t *testing.T) {
 	arm := sampleARMSpec()
 	b := &fixtureBackend{reply: func(_ context.Context, method string, _ map[string]any) (any, error) {
 		switch method {
+		case "pools.list":
+			return domain.ComputePoolsReport{ObservedAt: time.Now()}, nil
 		case "resources.overview":
 			return domain.ResourceOverview{
 				CatalogSource: "live",
@@ -228,7 +230,7 @@ func TestQuotaFullBannerAndTask1100Diagnostics(t *testing.T) {
 	w.templateList(true)
 	waitFor(t, w, func() bool { return !w.current().loading })
 	tv := w.view(w.current())
-	if !strings.Contains(strings.Join(tv.facts, "\n"), "实例配额已满") {
+	if !strings.Contains(strings.Join(tv.facts, "\n"), "名额已满") {
 		t.Fatalf("templateList should warn when instance quota is full, got facts: %v", tv.facts)
 	}
 	if _, ok := objectRow(t, w, "quota-request-up"); !ok {
@@ -239,7 +241,7 @@ func TestQuotaFullBannerAndTask1100Diagnostics(t *testing.T) {
 	click(t, w, "spec/"+string(arm.ID))
 	waitFor(t, w, func() bool { return !w.current().loading })
 	fv := w.view(w.current())
-	if !strings.Contains(strings.Join(fv.facts, "\n"), "实例配额已满") {
+	if !strings.Contains(strings.Join(fv.facts, "\n"), "名额已满") {
 		t.Fatalf("createForm should warn when instance quota is full, got facts: %v", fv.facts)
 	}
 	if _, ok := objectRow(t, w, "quota-req"); !ok {
@@ -281,6 +283,8 @@ func TestComputeLiveRefreshEstimateAndResizePickers(t *testing.T) {
 				CheckedAt: time.Now(),
 				Capacity:  sampleCampusCapacity(0, 2),
 			}, nil
+		case "pools.list":
+			return domain.ComputePoolsReport{ObservedAt: time.Now()}, nil
 		case "resources.overview":
 			n := overviewCalls.Add(1)
 			return domain.ResourceOverview{
@@ -321,6 +325,7 @@ func TestComputeLiveRefreshEstimateAndResizePickers(t *testing.T) {
 	// 1) Tab 2 机型与报价 refreshes live and pressing 'r' forces fresh reload.
 	w := fixtureWorkspace(t, b)
 	navType(w, "2")
+	navPress(w, tcell.KeyRight) // → 算力池
 	navPress(w, tcell.KeyRight) // → 机型与报价
 	waitFor(t, w, func() bool { return overviewCalls.Load() >= 1 })
 	firstCalls := overviewCalls.Load()
@@ -500,7 +505,7 @@ func TestComputeTreeStatesAndNonChatDirectTrial(t *testing.T) {
 		{ID: "3", Name: "stopped-res", State: "stopped", Reserved: true, Managed: true},
 	}
 	iv := w.instances()
-	if !strings.Contains(strings.Join(iv.facts, "\n"), "算力积分 999.22") || !strings.Contains(strings.Join(iv.facts, "\n"), "实例配额已满") {
+	if !strings.Contains(strings.Join(iv.facts, "\n"), "算力积分 999.22") || !strings.Contains(strings.Join(iv.facts, "\n"), "名额已满") {
 		t.Fatalf("instances home should display compute balance and full quota warning: %v", iv.facts)
 	}
 	qRow, _ := findPortalRow(iv, "1")

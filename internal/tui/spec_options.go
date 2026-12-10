@@ -56,9 +56,9 @@ type cleanupOption struct {
 }
 
 var cleanupOptions = []cleanupOption{
-	{"release", "停止并释放算力", "推荐 · 到期停止计费，磁盘保留在回收站"},
-	{"stop", "仅停机（继续计费）", "保留算力预留，继续按日计费"},
-	{"none", "保留运行", "到期后不自动停机"},
+	{"release", "停机并释放", "推荐 · 停止计费，磁盘留在回收站"},
+	{"stop", "仅停机（继续计费）", "保留卡位，继续按日扣分"},
+	{"none", "保持运行", "到期不自动停机"},
 }
 
 func splitConstraintOptions(raw string) []string {
@@ -481,7 +481,7 @@ func (w *workspace) pickRuntimeDuration(title, current string, apply func(string
 		selected = "__custom__"
 	}
 	w.picker(title, func() content {
-		v := content{facts: []string{"选择本次运行上限（到期自动按清理策略处理），也可选择自定义时长。"}}
+		v := content{facts: []string{"到期后按策略自动处理"}}
 		for _, c := range runtimeChoices {
 			choice := c
 			detail := ""
@@ -511,8 +511,8 @@ func (w *workspace) pickRuntimeDuration(title, current string, apply func(string
 }
 
 func (w *workspace) pickCleanupMode(current string, apply func(string)) {
-	w.picker("选择到期自动处理", func() content {
-		v := content{facts: []string{"到期后控制器自动执行以下动作（推荐「停止并释放算力」避免持续扣费）。"}}
+	w.picker("到期处理", func() content {
+		v := content{facts: []string{"推荐「停机并释放」，避免到期继续扣分"}}
 		for _, opt := range cleanupOptions {
 			o := opt
 			detail := o.detail
@@ -540,7 +540,7 @@ func (w *workspace) pickSpecBundleMode(d *draft, schema specSchema, keepDefaults
 	caps := w.effectiveCapacity(d)
 	cur, hasCur := schema.selectedBundle(d.resources)
 	w.picker("选择规格档位", func() content {
-		v := content{facts: []string{"以下为学校当前模板实时提供的可选档位，选中后自动刷新日价估算。"}}
+		v := content{facts: []string{"选中后自动更新日价"}}
 		if line, _, _ := computeQuotaSummary(caps); line != "" {
 			v.facts = append(v.facts, line)
 		}
@@ -548,10 +548,10 @@ func (w *workspace) pickSpecBundleMode(d *draft, schema specSchema, keepDefaults
 			bundle := b
 			var tags []string
 			if hasCur && bundle.ID == cur.ID {
-				tags = append(tags, "当前已选")
+				tags = append(tags, "已选")
 			}
 			if bundle.IsDefault {
-				tags = append(tags, "模板默认")
+				tags = append(tags, "默认")
 			}
 			if d.group == "" {
 				if warn := quotaExceedWarning(caps, bundle.Values); warn != "" {
@@ -585,15 +585,15 @@ func (w *workspace) pickSpecChoiceFieldMode(d *draft, f specChoiceField, keepDef
 		current = f.Default
 	}
 	w.picker("选择"+f.Label, func() content {
-		v := content{facts: []string{"从学校当前模板提供的选项中选择" + f.Label + "。"}}
+		v := content{}
 		for _, opt := range f.Options {
 			val := opt
 			var tags []string
 			if val == current {
-				tags = append(tags, "当前已选")
+				tags = append(tags, "已选")
 			}
 			if val == f.Default {
-				tags = append(tags, "模板默认")
+				tags = append(tags, "默认")
 			}
 			if d.group == "" {
 				if warn := quotaExceedWarning(caps, map[string]string{f.FlagKey: val}); warn != "" {
@@ -638,7 +638,7 @@ func (w *workspace) specEstimatePicker(s domain.Spec) {
 		title:   "按档位查日价 · " + strings.TrimSpace(s.Name+" "+s.Version),
 		command: cmdline("compute", "catalog", "estimate", "--spec-id", string(s.ID)),
 		build: func() content {
-			v := content{facts: []string{"选择不同规格档位，实时向学校查询每日积分报价。"}}
+			v := content{facts: []string{"切换档位实时查日价"}}
 			if d.quote != nil {
 				v.facts = append(v.facts, d.quote.label())
 			}
@@ -647,7 +647,7 @@ func (w *workspace) specEstimatePicker(s domain.Spec) {
 				cur, _ := schema.selectedBundle(d.resources)
 				detail := cur.Label
 				if cur.IsDefault {
-					detail += "（模板默认）"
+					detail += "（默认）"
 				}
 				r := link("bundle", "规格档位", detail, "", func() { w.pickSpecBundle(d, schema) })
 				r.verb = "选择"
@@ -661,18 +661,18 @@ func (w *workspace) specEstimatePicker(s domain.Spec) {
 				}
 				detail := formatConstraintValue(field.Type, val)
 				if d.resources[field.FlagKey] == "" {
-					detail += "（模板默认）"
+					detail += "（默认）"
 				}
 				r := link("choice/"+field.FlagKey, field.Label, detail, "", func() { w.pickSpecChoiceField(d, field) })
 				r.verb = "选择"
 				v.rows = append(v.rows, r)
 			}
 			v.rows = append(v.rows,
-				sectionHeader("est-go", "下一步"),
-				primaryLink("create", "按此规格新建服务器…", "带着所选规格进入新建服务器表单", cmdline("compute", "instance", "create", "NAME", "--spec-id", string(s.ID)), func() {
+				sectionHeader("est-go", "操作"),
+				primaryLink("create", "按此规格新建服务器", "", cmdline("compute", "instance", "create", "NAME", "--spec-id", string(s.ID)), func() {
 					w.createFormWithResources(s, d.resources)
 				}),
-				link("refresh-est", "重新查询报价", "再次向学校拉取当前配置的实时日价", cmdline("compute", "catalog", "estimate", "--spec-id", string(s.ID)), func() { w.loadDraftQuote(d) }),
+				link("refresh-est", "刷新报价", "", cmdline("compute", "catalog", "estimate", "--spec-id", string(s.ID)), func() { w.loadDraftQuote(d) }),
 			)
 			return v
 		},
@@ -710,9 +710,9 @@ func (w *workspace) resizeNodeForm(i domain.Instance, n domain.Node) {
 			}
 			return v
 		}
-		v.rows = append(v.rows, sectionHeader("resize-pick", "选择目标规格（模板实时选项）"))
+		v.rows = append(v.rows, sectionHeader("resize-pick", "目标规格"))
 		if len(schema.Bundles) > 0 {
-			detail := "点击选择目标档位"
+			detail := "回车选择档位"
 			if len(d.resources) > 0 {
 				if cur, ok := schema.selectedBundle(d.resources); ok {
 					detail = cur.Label
@@ -725,7 +725,7 @@ func (w *workspace) resizeNodeForm(i domain.Instance, n domain.Node) {
 		for _, ch := range schema.Choices {
 			field := ch
 			val := d.resources[field.FlagKey]
-			detail := "保持当前（回车选择）"
+			detail := "保持不变"
 			if val != "" {
 				detail = formatConstraintValue(field.Type, val)
 			}
@@ -756,10 +756,10 @@ func (w *workspace) resizeNodeForm(i domain.Instance, n domain.Node) {
 			}
 		}
 		args = append(args, "--", target)
-		v.rows = append(v.rows, sectionHeader("resize-go", "提交改配"))
-		v.rows = append(v.rows, primaryLink("apply-resize", "核对并调整规格", "预览后确认提交给学校平台", cmdline(args...), func() {
+		v.rows = append(v.rows, sectionHeader("resize-go", "提交"))
+		v.rows = append(v.rows, primaryLink("apply-resize", "调整规格", "确认后提交给平台", cmdline(args...), func() {
 			if len(d.resources) == 0 {
-				w.notice = "请先选择一个与当前不同的目标规格档位"
+				w.notice = "请先选择目标规格档位"
 				return
 			}
 			op := formOperations["compute instance resize"]
@@ -769,7 +769,7 @@ func (w *workspace) resizeNodeForm(i domain.Instance, n domain.Node) {
 				return
 			}
 			req.command = args
-			w.reviewForm(req, true, "调整节点规格", "服务器  "+i.Name+" · 节点 "+n.Name, "目标规格  "+strings.Join(summary, " · "))
+			w.reviewForm(req, true, "调整规格", "服务器  "+i.Name+" · 节点 "+n.Name, "目标规格  "+strings.Join(summary, " · "))
 		}))
 		if canGrow {
 			v.rows = append(v.rows, sectionHeader("resize-disk", "磁盘扩容"),

@@ -195,7 +195,7 @@ type workspace struct {
 	cachedModels                                       []domain.PortalModel
 	cachedKeys                                         []domain.PortalKey
 	report                                             domain.StatusReport
-	hasReport, refreshing                              bool
+	hasReport, refreshing, manualStatusRefresh         bool
 	statusCancel                                       context.CancelFunc
 	statusGeneration                                   int
 	statusErr, notice                                  string
@@ -313,6 +313,12 @@ func (w *workspace) post(ctx context.Context, f func()) {
 	}
 }
 func (w *workspace) refreshStatus(initial bool) {
+	w.refreshStatusMode(initial, false)
+}
+func (w *workspace) refreshStatusManual() {
+	w.refreshStatusMode(false, true)
+}
+func (w *workspace) refreshStatusMode(initial, manual bool) {
 	if w.statusCancel != nil {
 		w.statusCancel()
 	}
@@ -322,6 +328,9 @@ func (w *workspace) refreshStatus(initial bool) {
 	g := w.statusGeneration
 	readLogin, readEpoch := w.bar.loginRevision, w.bar.snapshot.Epoch
 	w.refreshing = true
+	if manual {
+		w.manualStatusRefresh = true
+	}
 	w.statusErr = ""
 	w.statusIncident = feedback.Incident{}
 	area := w.current().area
@@ -375,7 +384,12 @@ func (w *workspace) refreshStatus(initial bool) {
 					w.statusIncident = feedback.FromError("status.get", err)
 				}
 				if final {
+					wasManual := w.manualStatusRefresh
 					w.refreshing = false
+					w.manualStatusRefresh = false
+					if err == nil && wasManual && w.statusErr == "" {
+						w.notice = "已刷新 · " + time.Now().Format("15:04:05")
+					}
 				}
 			})
 		}
@@ -542,11 +556,11 @@ func (w *workspace) refresh() {
 	}
 	if p.load != nil {
 		if p.bench == "instance" {
-			w.refreshStatus(false)
+			w.refreshStatusManual()
 		}
 		w.fetchPage(p, true)
 	} else {
-		w.refreshStatus(false)
+		w.refreshStatusManual()
 		if len(w.pages) == 1 || p.title == navigation.AccountTitle || p.title == prefsTitle {
 			w.verifyAccount()
 		}

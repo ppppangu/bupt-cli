@@ -1052,6 +1052,19 @@ func (c *Controller) advanceRun(ctx context.Context, id string) (bool, error) {
 			return false, e
 		}
 		if !done {
+			if instanceID := associatedInstance(t, s); instanceID != "" {
+				if inst, err := Resolve(s, string(instanceID)); err == nil && (inst.State == "pending_approval" || strings.Contains(inst.State, "queuing") || inst.State == "running" || inst.Reserved) {
+					e = c.Store.UpdateRun(r.ID, func(cur *domain.Run) error {
+						cur.InstanceID = instanceID
+						cur.Phase = "activate"
+						if inst.State == "pending_approval" || strings.Contains(inst.State, "queuing") {
+							cur.State = inst.State
+						}
+						return nil
+					})
+					return true, e
+				}
+			}
 			return false, nil
 		}
 		instanceID := associatedInstance(t, s)

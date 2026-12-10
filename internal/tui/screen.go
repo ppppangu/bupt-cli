@@ -556,6 +556,8 @@ func (w *workspace) draw() {
 		hint, hintStyle = "正在提交…", c.accent
 	case p.loading:
 		hint, hintStyle = "正在读取…", c.accent
+	case w.refreshing && w.manualStatusRefresh:
+		hint, hintStyle = "正在刷新…", c.accent
 	case w.notice != "":
 		hint, hintStyle = w.notice, c.warning
 	case hint == "" && len(v.rows) > w.listHeight:

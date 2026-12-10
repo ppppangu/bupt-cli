@@ -234,13 +234,14 @@ class Terminal:
 
 def open_create(t):
     t.send("2")
-    t.expect("我的服务器", "机型与报价")
+    t.expect("我的服务器", "算力池", "机型与报价")
+    t.send(b"\x1b[C")  # → 算力池
     t.send(b"\x1b[C")  # → 机型与报价
     t.expect("gpu-a")
     t.choose("gpu-a")
     t.expect("用此机型新建服务器")
     t.choose("用此机型新建服务器")
-    t.expect("服务器名称", "运行上限", "到期自动处理")
+    t.expect("服务器名称", "运行上限", "到期处理")
 
 
 def choose_runtime(t, value):
@@ -260,8 +261,8 @@ def journey(t, workdir):
     t.expect("原值保留")
     t.edit("服务器名称", "pty-gpu")
     choose_runtime(t, "21m")
-    t.choose("核对新建服务器")
-    t.expect("1.25", "确认新建服务器")
+    t.choose("新建服务器")
+    t.expect("1.25", "确认新建服务器", "提交创建请求")
     # Confirm page immediately focuses primary submit button — pressing Enter submits directly!
     t.send(b"\r")
     t.expect("pty-gpu", "连接 SSH", seconds=25)
@@ -392,7 +393,7 @@ def exercise_drafts(argv, workdir):
                 t.expect(before)
                 assert "session-only-label" not in t.screen.text()
                 t.send("/\x15创建方式\r")
-                t.expect("仅申请或分配")
+                t.expect("仅分配不启动")
                 t.send(b"\x7f")
                 t.expect("服务器名称", before)
             if after:
@@ -400,14 +401,14 @@ def exercise_drafts(argv, workdir):
                 choose_runtime(t, after)
                 if not before:
                     t.choose("创建方式")
-                    t.expect("仅申请或分配")
+                    t.expect("仅分配不启动")
             if action == "abrupt":
                 t.proc.kill()
                 t.wait()
             else:
                 if action == "clear":
-                    t.choose("清除本机草稿")
-                    t.expect("已清除本机草稿")
+                    t.choose("重置本机草稿")
+                    t.expect("已重置草稿")
                 t.quit(confirm=(action == "normal"))
         finally:
             t.close()
