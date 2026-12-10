@@ -71,9 +71,10 @@ bupt api model invoke MODEL_ID --key KEY_ID --text 'GPU 和 CPU 有什么区别�
 * **API Key**：从控制器导出的完整 Key
 * **Model ID**：第 1 步记下的对话模型调用 ID
 
-### 导出 API Key
+### 复制或导出 API Key
 
-把 Key 导出到项目目录之外的私有文件（文件权限自动设为 `0600`），并读入当前终端的 `BUPT_API_KEY`：
+* **工作台一键复制**：在 `bupt tui api` → **「API 密钥」** 点进刚建好的密钥，直接回车**「复制 API 密钥」**（快捷键 `c`）即可复制到剪贴板，粘贴给 Cursor / Cherry Studio 或设置 `BUPT_API_KEY`。
+* **命令行导出到私有文件**（放到项目目录之外，权限自动设为 `0600`），并读入当前终端的 `BUPT_API_KEY`：
 
 ```sh
 bupt api key

@@ -20,7 +20,7 @@ func (w *workspace) feedbackAction(issue feedback.Incident) row {
 }
 
 func (w *workspace) copyFeedback(text, message string) {
-	w.screen.SetClipboard([]byte(text))
+	w.copyToClipboard(text)
 	w.notice = message
 }
 

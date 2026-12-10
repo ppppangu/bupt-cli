@@ -9,7 +9,7 @@
 | 客户端字段 | 填写内容 | 获取方式 |
 | --- | --- | --- |
 | **Base URL / API 地址** | `https://myai.bupt.edu.cn/llm-gw/v1` | 运行 `bupt api guide` 核对最新值 |
-| **API Key** | 导出的**完整 API Key**（不是 `KEY_ID`） | `bupt api key export KEY_ID --file ...` |
+| **API Key** | 导出的**完整 API Key**（不是 `KEY_ID`） | 工作台「API 密钥」点进密钥按 `c` 一键复制，或 `bupt api key export KEY_ID --file ...` |
 | **模型 ID** | 该 Key 有权调用的对话模型调用 ID，严格按原样填写 | `bupt api model` |
 
 {% hint style="warning" %}

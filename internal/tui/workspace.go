@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 	"unicode"
@@ -582,6 +584,24 @@ func queryPage[T any](w *workspace, title, command, method string, params any, s
 		return func() content { return show(value) }, nil
 	}}
 }
+func (w *workspace) copyToClipboard(text string) {
+	w.screen.SetClipboard([]byte(text))
+	if _, sim := w.screen.(tcell.SimulationScreen); sim || text == "" {
+		return
+	}
+	if runtime.GOOS == "darwin" {
+		if bin, err := exec.LookPath("pbcopy"); err == nil {
+			go func(val string) {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				cmd := exec.CommandContext(ctx, bin)
+				cmd.Stdin = strings.NewReader(val)
+				_ = cmd.Run()
+			}(text)
+		}
+	}
+}
+
 func (w *workspace) edit(title, value string, done func(string) error) {
 	w.input = &prompt{title: title, value: []rune(value), pos: len([]rune(value)), done: done}
 }

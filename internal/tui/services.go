@@ -347,11 +347,11 @@ func (w *workspace) portalKey(k domain.PortalKey) {
 	id := k.ID
 	p := &page{title: cmp.Or(k.Name, id), command: show, queryMethod: "portal.read"}
 	p.build = func() content {
-		usage := "当前控制器未保管完整密钥"
+		usage := "当前控制器未保管完整密钥（网页端创建的密钥无法直接复制，请在工作台新建一把）"
 		if k.Stored {
-			usage = "已保存在当前控制器"
+			usage = "已保存在当前控制器（可直接复制或导出）"
 			if k.Status == "active" && len(k.Models) > 0 {
-				usage += "，可用于授权模型"
+				usage += " · 可用于授权模型"
 			}
 		}
 		v := content{facts: []string{portalKeySummary(k)}, rows: []row{
@@ -362,6 +362,17 @@ func (w *workspace) portalKey(k domain.PortalKey) {
 			v.rows = append(v.rows, info("创建时间", portalTime(k.CreatedAt)))
 		}
 		var actions []row
+		if !w.Cached && k.Stored {
+			copyRow := withHotkey(primaryLink("copy-key", "复制 API 密钥", "直接复制到剪贴板，供程序或客户端使用（切勿提交到 Git）", cmdline("api", "key", "export", k.ID, "--file", "-"), func() {
+				w.copyStoredKey(k)
+			}), 'c')
+			copyRow.verb = "复制"
+			revealRow := navLink("reveal-key", "查看完整密钥", "临时弹窗明文查看与复制（关闭即隐藏）", cmdline("api", "key", "export", k.ID, "--file", "-"), func() {
+				w.revealStoredKey(k)
+			})
+			revealRow.verb = "查看"
+			actions = append(actions, copyRow, revealRow)
+		}
 		if len(k.Models) > 0 {
 			actions = append(actions, navLink("models", "查看授权模型", "模型 ID、价格和状态", "bupt api model", func() {
 				p := queryPage(w, "授权模型", "bupt api model", "portal.read", map[string]any{"section": "model", "cached": w.Cached}, false, func(page domain.PortalPage) content {
@@ -652,7 +663,65 @@ func (w *workspace) revealCreatedKey(origin *page, id string) {
 		p.load = nil
 		cols, _ := w.screen.Size()
 		lines := panelPreview([]string{secret}, min(76, cols-2)-4, 100)
-		return content{facts: lines, rows: []row{link("copy", "复制密钥", "", "", func() { w.screen.SetClipboard([]byte(secret)); w.notice = "已向终端请求复制密钥" }), link("done", "完成", "", "", w.back)}}
+		return content{facts: lines, rows: []row{link("copy", "复制密钥", "", "", func() { w.copyToClipboard(secret); w.notice = "已向终端请求复制密钥" }), link("done", "完成", "", "", w.back)}}
+	})
+	w.popup(p)
+}
+
+func (w *workspace) copyStoredKey(k domain.PortalKey) {
+	if w.Cached {
+		w.notice = "离线缓存模式无法读取完整密钥"
+		return
+	}
+	if !k.Stored {
+		w.notice = "当前控制器未保管该密钥完整值（网页端创建的密钥无法直接复制）"
+		return
+	}
+	w.notice = "正在读取密钥…"
+	backend := w.Backend
+	timeout := w.Timeout
+	id, name := k.ID, cmp.Or(k.Name, k.ID)
+	go func() {
+		ctx, cancel := context.WithTimeout(w.ctx, timeout)
+		defer cancel()
+		var data map[string]string
+		err := backend.Call(ctx, "portal.export", map[string]any{"target": id}, &data)
+		w.post(w.ctx, func() {
+			if err != nil {
+				w.notice = "复制密钥失败：" + err.Error()
+				return
+			}
+			secret := data["secret"]
+			if secret == "" {
+				w.notice = "控制器未返回完整密钥"
+				return
+			}
+			w.copyToClipboard(secret)
+			w.notice = fmt.Sprintf("已复制密钥「%s」到剪贴板（切勿粘贴到公开处或提交到 Git）", name)
+		})
+	}()
+}
+
+func (w *workspace) revealStoredKey(k domain.PortalKey) {
+	if w.Cached || !k.Stored {
+		return
+	}
+	name := cmp.Or(k.Name, k.ID)
+	var p *page
+	p = queryPage(w, "完整密钥 · "+name+"（关闭后隐藏）", "", "portal.export", map[string]any{"target": k.ID}, true, func(data map[string]string) content {
+		secret := data["secret"]
+		if secret == "" {
+			return content{empty: "控制器没有返回完整密钥。"}
+		}
+		p.load = nil
+		cols, _ := w.screen.Size()
+		lines := panelPreview([]string{secret}, min(76, cols-2)-4, 100)
+		copyRow := primaryLink("copy", "复制完整密钥", "复制到剪贴板（切勿提交到 Git）", "", func() {
+			w.copyToClipboard(secret)
+			w.notice = fmt.Sprintf("已复制密钥「%s」到剪贴板", name)
+		})
+		copyRow.verb = "复制"
+		return content{facts: lines, rows: []row{copyRow, link("done", "关闭", "返回并隐藏明文", "", w.back)}}
 	})
 	w.popup(p)
 }

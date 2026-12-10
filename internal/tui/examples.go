@@ -19,7 +19,7 @@ var snippetFormats = []exampleChoice{
 }
 
 func (w *workspace) copySnippet(text string) {
-	w.screen.SetClipboard([]byte(text))
+	w.copyToClipboard(text)
 	w.notice = "已向终端发送复制请求，也可按 s 保存为文件。"
 }
 

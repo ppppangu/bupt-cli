@@ -193,3 +193,75 @@ func TestNewKeyRevealNeedsStorageReceiptAndClosesOnOrigin(t *testing.T) {
 		})
 	}
 }
+
+func TestStoredKeyCanBeCopiedOrRevealedFromKeyDetail(t *testing.T) {
+	const secret = "sk-bupt-demo-stored-secret"
+	storedKey := domain.PortalKey{ID: "k-stored", Name: "作业专用", Status: "active", Stored: true, Models: []string{"qwen-demo"}}
+	webKey := domain.PortalKey{ID: "k-web", Name: "网页旧密钥", Status: "active", Stored: false, Models: []string{"qwen-demo"}}
+	var exports int
+	b := &fixtureBackend{reply: func(_ context.Context, m string, p map[string]any) (any, error) {
+		switch m {
+		case "portal.read":
+			return domain.PortalPage{Section: "key", Keys: []domain.PortalKey{storedKey, webKey}}, nil
+		case "portal.export":
+			exports++
+			if p["target"] != storedKey.ID {
+				t.Fatalf("unexpected export target: %v", p)
+			}
+			return map[string]string{"secret": secret}, nil
+		}
+		return map[string]any{}, nil
+	}}
+	w := fixtureWorkspace(t, b)
+	w.portalKey(storedKey)
+
+	// Opening detail must not eagerly export or copy the secret.
+	sim := w.screen.(tcell.SimulationScreen)
+	if exports != 0 || len(sim.GetClipboardData()) != 0 {
+		t.Fatalf("secret was exported or copied before explicit user action: exports=%d", exports)
+	}
+	copyRow, ok := objectRow(t, w, "copy-key")
+	if !ok || copyRow.hotkey != 'c' || copyRow.kind != rowPrimary {
+		t.Fatalf("expected primary copy-key action with hotkey c, got %+v", copyRow)
+	}
+	if _, ok := objectRow(t, w, "reveal-key"); !ok {
+		t.Fatal("expected reveal-key action for stored key")
+	}
+
+	// Direct one-click copy sends secret to clipboard without showing plaintext on page.
+	click(t, w, "copy-key")
+	waitFor(t, w, func() bool { return string(sim.GetClipboardData()) == secret })
+	if !strings.Contains(w.notice, "已复制密钥「作业专用」到剪贴板") {
+		t.Fatalf("unexpected copy notice: %q", w.notice)
+	}
+	if strings.Contains(strings.Join(computeRowTitles(w.view(w.current()).rows), " "), secret) {
+		t.Fatal("direct copy leaked plaintext onto key detail page")
+	}
+
+	// Explicit temporary reveal opens overlay and hides on close.
+	click(t, w, "reveal-key")
+	waitFor(t, w, func() bool { return !w.current().loading })
+	if !w.current().overlay || !strings.Contains(strings.Join(w.view(w.current()).facts, ""), secret) {
+		t.Fatal("reveal overlay did not display secret")
+	}
+	click(t, w, "done")
+	if w.current().overlay {
+		t.Fatal("reveal overlay did not close")
+	}
+
+	// Web-created unstored key must not offer copy or reveal.
+	w.portalKey(webKey)
+	if _, ok := objectRow(t, w, "copy-key"); ok {
+		t.Fatal("unstored key must not offer copy-key")
+	}
+	if _, ok := objectRow(t, w, "reveal-key"); ok {
+		t.Fatal("unstored key must not offer reveal-key")
+	}
+
+	// Offline cached mode must not offer live copy or reveal.
+	w.Cached = true
+	w.portalKey(storedKey)
+	if _, ok := objectRow(t, w, "copy-key"); ok {
+		t.Fatal("cached mode must not offer copy-key")
+	}
+}
