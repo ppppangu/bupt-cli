@@ -55,7 +55,7 @@ func TestIdleWindowReflectsLocalEnrollmentWithoutAnotherAccountFrame(t *testing.
 		t.Error("an observer attempted to start a controller")
 		return nil
 	}
-	screen := &statusScreen{tcell.NewSimulationScreen("UTF-8"), make(chan string, 32), 4}
+	screen := &statusScreen{tcell.NewSimulationScreen("UTF-8"), make(chan string, 32), 6}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { defer close(done); _ = runScreen(ctx, w.Options, screen) }()
@@ -94,8 +94,8 @@ func TestOnboardingOffersScopedRecoveryAndPreservesUserFocus(t *testing.T) {
 	focus := func() string { v := w.view(home); return home.selected(v).key }
 	s := positiveFrame(w.Config.Selected)
 	w.acceptAccount(s)
-	if focus() != "trial" {
-		t.Fatal("signed-in home should start with the services")
+	if focus() != "new" {
+		t.Fatal("signed-in home should start with the API keys workspace, got", focus())
 	}
 	s.Revision++
 	s.ConsentRequired = true
@@ -109,7 +109,7 @@ func TestOnboardingOffersScopedRecoveryAndPreservesUserFocus(t *testing.T) {
 	if focus() != "login" {
 		t.Fatal("login must precede consent")
 	}
-	w.move(2)
+	w.move(actionFrom(w.view(home).rows, 1, 1))
 	prev := focus()
 	s.ConsentRequired = false
 	s.Revision++

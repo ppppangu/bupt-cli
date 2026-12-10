@@ -165,26 +165,24 @@ func TestCachedBrowsingAndCancelOfSlowList(t *testing.T) {
 	w.refreshStatus(true)
 	waitFor(t, w, func() bool { return !w.refreshing })
 	w.switchTab(tabStorage)
-	click(t, w, "stores")
 	if w.current().problem == "" || len(f.observed()) != 1 {
 		t.Fatal(f.observed())
 	}
-	w.back()
 	w.Cached = false
-	click(t, w, "stores")
+	w.refresh()
 	select {
 	case <-started:
 	case <-time.After(time.Second):
 		t.Fatal("read never started")
 	}
-	w.back()
+	w.current().setSubView("transfer")
 	select {
 	case <-cancelled:
 	case <-time.After(time.Second):
-		t.Fatal("leaving a page did not cancel its fetch")
+		t.Fatal("leaving a sub-tab did not cancel its fetch")
 	}
-	if w.current().title != "存储资源" || w.current().key != "stores" {
-		t.Fatal(w.current().title, w.current().key)
+	if w.current().title != "存储资源" || w.current().command != "bupt cp --help" {
+		t.Fatal(w.current().title, w.current().command)
 	}
 }
 func TestProgressiveScreenFitsSmallTerminalAndIgnoresPastedCommands(t *testing.T) {
@@ -258,7 +256,7 @@ func TestTwoServicesExposeModelDetailsAndContextualKeyCreation(t *testing.T) {
 		return page, nil
 	}}
 	w := fixtureWorkspace(t, f)
-	click(t, w, "model")
+	w.current().setSubView("models")
 	waitFor(t, w, func() bool { return !w.current().loading })
 	click(t, w, "m-1")
 	if w.current().command != "bupt api model show m-1" {
@@ -278,7 +276,7 @@ func TestAccountLogoutOpensReviewAndIsHiddenWhenCached(t *testing.T) {
 	w.acceptAccount(positiveFrame(w.Config.Selected))
 	w.switchTab(tabAccount)
 	click(t, w, "logout")
-	if w.current().title != "退出登录" || w.current().command != "bupt logout" || w.view(w.current()).rows[0].key != "back" || len(f.observed()) != 0 {
+	if _, hasBack := objectRow(t, w, "back"); w.current().title != "退出登录" || w.current().command != "bupt logout" || !hasBack || len(f.observed()) != 0 {
 		t.Fatal("logout navigation did not open a cancellable preview")
 	}
 	w.back()
@@ -325,68 +323,78 @@ func TestPlannedNavigationTreeThroughTabShell(t *testing.T) {
 	for _, width := range []int{60, 80, 120} {
 		w.screen.(tcell.SimulationScreen).SetSize(width, 24)
 		navType(w, "1")
-		check("", "对话与调试", "模型与价格", "接入代码", "API 密钥", "使用排行榜")
+		if v := w.view(w.current()); v.subTabs == nil || len(v.subTabs.items) != 5 || v.subTabs.items[0].id != "keys" || v.subTabs.items[4].id != "leaderboard" {
+			t.Fatalf("tab 1 sub-tabs unexpected: %+v", v.subTabs)
+		}
 		navType(w, "2")
 		if _, ok := objectRow(t, w, "101"); !ok {
 			t.Fatal("tab 2 did not land directly on servers")
 		}
-		navType(w, "]")
+		navPress(w, tcell.KeyRight)
 		if w.current().command != "bupt compute job ls --filter kind=job" {
-			t.Fatalf("] did not switch to background tasks: %q", w.current().command)
+			t.Fatalf("Right arrow did not switch to background tasks: %q", w.current().command)
 		}
-		navType(w, "]")
+		navPress(w, tcell.KeyRight)
 		waitFor(t, w, func() bool { _, ok := objectRow(t, w, "spec/7"); return ok })
 		w.draw()
 		if w.current().key != "spec/7" {
 			t.Fatalf("catalog sub-tab did not focus spec/7: %q", w.current().key)
 		}
-		navType(w, "]")
+		navPress(w, tcell.KeyRight)
 		if _, ok := objectRow(t, w, "group/more"); !ok {
 			t.Fatal("quota sub-tab missing folded more compute services")
 		}
-		navType(w, "]")
+		navPress(w, tcell.KeyRight)
 		navType(w, "3")
-		if _, ok := objectRow(t, w, "stores"); !ok {
-			t.Fatal("tab 3 missing persistent storage")
+		if v := w.view(w.current()); v.subTabs == nil || len(v.subTabs.items) != 4 || v.subTabs.items[0].id != "stores" {
+			t.Fatalf("tab 3 sub-tabs unexpected: %+v", v.subTabs)
 		}
-		if _, ok := objectRow(t, w, "transfer"); !ok {
-			t.Fatal("tab 3 missing file transfer")
+		navPress(w, tcell.KeyRight)
+		if w.current().command != "bupt cp --help" {
+			t.Fatalf("tab 3 Right arrow did not switch to direct transfer: %q", w.current().command)
 		}
-		if _, ok := objectRow(t, w, "storage-quota"); !ok {
-			t.Fatal("tab 3 missing storage quota")
-		}
+		navPress(w, tcell.KeyLeft)
 		navType(w, "4")
 		usage := w.current()
 		waitFor(t, w, func() bool { return !usage.loading })
 		if v := w.view(usage); v.subTabs == nil || len(v.subTabs.items) != 3 {
 			t.Fatalf("billing sub-tab bar missing: %+v", v.subTabs)
 		}
-		navType(w, "]")
+		navPress(w, tcell.KeyRight)
 		if _, ok := objectRow(t, w, "in"); !ok || w.current() != usage {
 			t.Fatal("model billing sub-tab missing trend data")
 		}
 		if _, ok := objectRow(t, w, "day/1"); !ok {
 			t.Fatal("model billing sub-tab missing daily breakdown")
 		}
-		navType(w, "[")
+		navPress(w, tcell.KeyLeft)
 		navType(w, "5")
 		if w.current().title != navigation.AccountTitle {
 			t.Fatalf("tab 5 did not open account: %q", w.current().title)
 		}
 		click(t, w, "help-home")
-		check("", "反馈问题", "使用帮助", "运行诊断", "联系作者")
+		check("", "反馈与联系作者", "使用帮助", "运行诊断")
+		click(t, w, "feedback-topics")
+		waitFor(t, w, func() bool { return !w.current().loading })
+		if v := w.view(w.current()); len(v.rows) < 3 || v.rows[0].key != "copy-mail" || v.rows[1].key != "copy-email" {
+			t.Fatalf("simplified feedback page rows unexpected: %+v", v.rows)
+		}
+		click(t, w, "copy-mail")
+		if clip := string(w.screen.(tcell.SimulationScreen).GetClipboardData()); !strings.Contains(clip, "bupt 脱敏诊断") || !strings.Contains(clip, "收件人：") {
+			t.Fatalf("feedback copy did not include sanitized diagnostics: %q", clip)
+		}
+		w.back()
 		click(t, w, "usage-help")
-		check("", "快捷键说明", "大模型 API 指南", "开卡与运行任务")
+		check("", "快捷键说明", "大模型 API 指南", "开卡与存储使用")
 		click(t, w, "keys")
 		click(t, w, "tutorials")
 		if _, ok := objectRow(t, w, "compute"); !ok {
 			t.Fatal("complete tutorials inaccessible")
 		}
-		navPress(w, tcell.KeyEscape)
-		navPress(w, tcell.KeyEscape)
-		navPress(w, tcell.KeyEscape)
-		navPress(w, tcell.KeyEscape)
-		navPress(w, tcell.KeyEscape)
+		navType(w, "5") // Re-tapping active tab key returns directly to Tab 5 root!
+		if len(w.pages) != 1 || w.current().title != navigation.AccountTitle {
+			t.Fatalf("re-tapping tab 5 did not reset to root: depth=%d title=%q", len(w.pages), w.current().title)
+		}
 		navType(w, "1")
 	}
 }

@@ -81,6 +81,21 @@ func readProblem(err error) string {
 	return err.Error()
 }
 
+func explainTaskError(code string) string {
+	switch code {
+	case "TASK_1100":
+		return "学校平台中止了请求（错误码 1100）：常见原因是实例数量或算力配额已满（回收站中已停机服务器也占实例名额）、所选规格超出限额，或名称含平台不支持的字符。"
+	case "QUOTA_EXCEEDED":
+		return "当前账号实例或算力配额不足：可先恢复/永久删除已有服务器，降低规格档位，或申请提高配额。"
+	case "PROJECT_REQUIRED":
+		return "此模板属于项目作用域，请先选择有权使用的所属项目。"
+	case "RESOURCE_COMBINATION":
+		return "所选 GPU / CPU / 内存组合不属于模板允许的档位，请在规格档位中直接选择。"
+	default:
+		return ""
+	}
+}
+
 // A local socket that is absent or refusing connections supports setup. Other
 // connection failures support reconnecting to the configured controller only.
 func (w *workspace) controllerProblem(err error) string {
@@ -169,6 +184,8 @@ func (w *workspace) recoveryContent(p *page, v content) content {
 		r = navLink("login", "登录学校账号", "完成学校认证后继续当前任务", "bupt login", w.loginMethods)
 	case !p.agreementDocument && (p.problemCode == "AGREEMENT_REQUIRED" || (p.queryMethod == "portal.read" || statusPage && (p.area == "" || p.area == "api" || p.area == "access" || p.area == "usage")) && w.bar.snapshot.Effective(time.Now()).ConsentRequired):
 		r = navLink("agreement-required", "阅读学校服务协议", "阅读正文后可确认本版本", "bupt agreement", func() { w.reviewRequiredAgreement(p) })
+	case p.problemCode == "QUOTA_EXCEEDED":
+		r = navLink("quota-request", "申请提高算力配额…", "向学校提交提高实例或算力上限的申请", "bupt compute quota request", w.quotaRequests)
 	case p.problem != "" && p.queryMethod != "" && p.load != nil:
 		r = link("retry", "重新读取", "重试此页的查询", p.command, func() { w.fetchPage(p, true) })
 		r.verb = "重试"
@@ -180,13 +197,26 @@ func (w *workspace) recoveryContent(p *page, v content) content {
 		v = content{}
 	}
 	recovery := []row{r}
+	if r.key == "quota-request" {
+		checkQuota := navLink("quota-view", "查看我的算力配额", "核对当前各项资源已用与上限", "bupt compute quota", w.quotas)
+		checkQuota.recovery = true
+		backRow := navLink("quota-back", "返回修改配置", "返回上一级调整规格或处理已有服务器", "", w.back)
+		backRow.recovery = true
+		recovery = append(recovery, checkQuota, backRow)
+	}
 	if r.key == "reconnect" && w.connection.detail != "" {
 		detail := w.connection.detail
 		more := navLink("controller-diagnostic", "查看连接原因", "", "", func() { w.textPage("控制器连接", "", detail) })
 		more.recovery = true
 		recovery = append(recovery, more)
 	}
-	v.rows = append(recovery, v.rows...)
+	if r.key == "login" && p.area == "access" && len(v.rows) > 0 && v.rows[0].key == "section/acc-auth" {
+		rest := append([]row(nil), v.rows[1:]...)
+		v.rows = append([]row{v.rows[0]}, recovery...)
+		v.rows = append(v.rows, rest...)
+	} else {
+		v.rows = append(recovery, v.rows...)
+	}
 	if !p.interacted && !w.filtering && w.input == nil && p.editor == nil {
 		p.key = r.key
 	}

@@ -148,7 +148,12 @@ func (w *workspace) acceptAccount(s domain.AccountStatus) {
 		}
 	}
 	if loggedIn || accepted {
-		w.resumeProtectedRead(w.current())
+		if !w.resumeProtectedRead(w.current()) {
+			if top := w.current(); !w.Cached && w.bar.stop != nil && top.autoLoad && top.load != nil && !top.loading && !top.submitting {
+				top.autoLoad = false
+				w.loadPage(top)
+			}
+		}
 	}
 	p := w.current()
 	if prev.Epoch != s.Epoch && connectionError(p.problemCode) && p.load != nil && p.queryMethod != "" && !p.loading && !p.submitting {
@@ -254,7 +259,7 @@ func accountLine(s domain.AccountStatus, prefs tuiprefs.Settings, width int) str
 		s.Name, s.CampusID, s.Balance, s.Running = "", "", nil, nil
 	}
 	if prefs.ShowBalance {
-		add("余额 " + domain.FormatPoints(s.Balance) + " 点")
+		add("余额 " + domain.FormatPoints(s.Balance) + " 积分")
 	}
 	if prefs.ShowRunning {
 		running := "—"
@@ -303,7 +308,7 @@ func (w *workspace) topbarSettings() {
 		}
 		fields := []toggle{
 			{"balance", "剩余积分", func(p *tuiprefs.Settings) *bool { return &p.ShowBalance }},
-			{"running", "运行实例数", func(p *tuiprefs.Settings) *bool { return &p.ShowRunning }},
+			{"running", "运行服务器数", func(p *tuiprefs.Settings) *bool { return &p.ShowRunning }},
 			{"name", "姓名", func(p *tuiprefs.Settings) *bool { return &p.ShowName }},
 			{"campus_id", "学工号", func(p *tuiprefs.Settings) *bool { return &p.ShowCampusID }},
 			{"auto_verify", "自动核验学校会话", func(p *tuiprefs.Settings) *bool { return &p.AutoVerify }},
@@ -324,7 +329,7 @@ func (w *workspace) topbarSettings() {
 		if !w.Cached {
 			v.rows = append(v.rows, link("verify", "立即核验学校会话", "向学校查询当前登录状态", "", w.verifyAccount))
 		}
-		v.rows = append(v.rows, link("defaults", "恢复默认设置", "显示两项认证、余额和运行数，开启自动核验", "", func() { w.preferencesSaved(tuiprefs.Reset(dir)) }))
+		v.rows = append(v.rows, link("defaults", "恢复默认设置", "显示认证状态、余额和运行服务器数，开启自动核验", "", func() { w.preferencesSaved(tuiprefs.Reset(dir)) }))
 		return v
 	})
 }

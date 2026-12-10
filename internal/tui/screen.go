@@ -190,6 +190,53 @@ func (w *workspace) drawHeader(p *page, margin, width int, c palette) {
 	put(w.screen, margin, 2, width, accountLine(status, w.bar.prefs, width), c.muted)
 }
 
+func hasLeadingGlyph(s string) bool {
+	trimmed := strings.TrimLeft(s, " ")
+	for _, prefix := range []string{"▸", "▾", "▶", "＋", "+", "✕", "□", "■", "✓", "•", "["} {
+		if strings.HasPrefix(trimmed, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func actionDisplayTitle(r *row, p *page) string {
+	title := r.title
+	if r.open == nil {
+		return title
+	}
+	if !hasLeadingGlyph(title) {
+		indent := len(title) - len(strings.TrimLeft(title, " "))
+		body := title[indent:]
+		prefix := "• "
+		switch r.kind {
+		case rowPrimary:
+			switch {
+			case strings.HasPrefix(body, "新建") || strings.HasPrefix(body, "创建"):
+				prefix = "＋ "
+			case strings.HasPrefix(body, "确认"):
+				prefix = "✓ "
+			default:
+				prefix = "▶ "
+			}
+		case rowDanger:
+			prefix = "✕ "
+		default:
+			if r.forward {
+				prefix = "▸ "
+			}
+		}
+		title = title[:indent] + prefix + body
+	}
+	if r.hotkey != 0 {
+		title = "[" + string(r.hotkey) + "] " + title
+	}
+	if r.kind == rowPrimary && p.nextKey == r.key && !strings.Contains(title, "F2") {
+		title += " [F2]"
+	}
+	return title
+}
+
 func (w *workspace) draw() {
 	s := w.screen
 	cols, height := s.Size()
@@ -334,11 +381,17 @@ func (w *workspace) draw() {
 			continue
 		}
 		style, detailStyle, mark := c.base, c.muted, "  "
-		switch r.kind {
-		case rowPrimary:
-			style = c.accent
-		case rowDanger:
-			style = c.warning
+		if r.open == nil && !v.document && !r.prose {
+			// Read-only info/metric rows use muted labels and crisp bright values
+			// with zero action glyphs so they are visually unmistakable from buttons.
+			style, detailStyle = c.muted, c.base
+		} else {
+			switch r.kind {
+			case rowPrimary:
+				style = c.accent
+			case rowDanger:
+				style = c.warning
+			}
 		}
 		selected := r == active
 		if selected {
@@ -347,30 +400,92 @@ func (w *workspace) draw() {
 				s.SetContent(x, y, ' ', nil, c.selected)
 			}
 		}
-		title := r.title
-		if r.hotkey != 0 && r.open != nil {
-			title = "[" + string(r.hotkey) + "] " + title
-		}
-		if r.kind == rowPrimary && p.nextKey == r.key && !strings.Contains(title, "F2") {
-			title += " [F2]"
-		}
+		title := actionDisplayTitle(r, p)
 		name := mark + title
 		if (v.document || r.prose) && r.open == nil {
 			name = title
 		}
-		if v.fullWidth || r.prose {
-			put(s, margin, y, listWidth, name, style)
+		if r.prose && r.open == nil {
+			put(s, margin, y, listWidth, name, c.base)
+		} else if v.fullWidth {
+			if r.open == nil {
+				if r.metric && r.detail != "" {
+					maxVal := max(6, listWidth/2)
+					valText := fit(r.detail, maxVal)
+					valWidth := uniseg.StringWidth(valText)
+					labelRoom := max(4, listWidth-valWidth-4)
+					put(s, margin+2, y, labelRoom, r.title, c.muted)
+					valX := margin + max(2+min(labelRoom, uniseg.StringWidth(r.title))+2, listWidth-valWidth)
+					put(s, valX, y, max(1, margin+listWidth-valX), valText, c.base)
+				} else if r.detail != "" {
+					put(s, margin+2, y, labelWidth, r.title, c.muted)
+					room := listWidth - labelWidth - 3
+					if room > 0 {
+						put(s, margin+labelWidth+3, y, room, r.detail, c.base)
+					}
+				} else {
+					rowStyle := c.base
+					if r.kind == rowInfo {
+						rowStyle = c.muted
+					}
+					put(s, margin, y, listWidth, name, rowStyle)
+				}
+			} else {
+				chevron := ""
+				if r.forward {
+					chevron = " ›"
+				}
+				avail := listWidth - uniseg.StringWidth(chevron)
+				if r.metric && r.detail != "" {
+					maxVal := max(6, avail/2)
+					valText := fit(r.detail, maxVal)
+					valWidth := uniseg.StringWidth(valText)
+					labelRoom := max(4, avail-valWidth-2)
+					put(s, margin, y, labelRoom, name, style)
+					valX := margin + avail - valWidth
+					valStyle := style
+					if !selected && r.kind == rowAction {
+						valStyle = c.base
+					}
+					put(s, valX, y, valWidth, valText, valStyle)
+					if selected && (uniseg.StringWidth(name) > labelRoom || uniseg.StringWidth(r.detail) > valWidth) {
+						selectionHint = strings.TrimSpace(r.title) + "  " + r.detail
+					}
+				} else if r.detail == "" {
+					put(s, margin, y, avail, name, style)
+				} else {
+					nw := min(avail, uniseg.StringWidth(name))
+					put(s, margin, y, nw, name, style)
+					room := avail - nw - 2
+					if room > 2 {
+						put(s, margin+nw+2, y, room, r.detail, detailStyle)
+					} else if selected {
+						selectionHint = r.detail
+					}
+				}
+				if chevron != "" && listWidth >= 4 {
+					put(s, margin+listWidth-2, y, 2, chevron, detailStyle)
+				}
+			}
 		} else {
+			chevronRoom := 0
+			if r.open != nil && r.forward && listWidth >= 60 {
+				chevronRoom = 2
+			}
+			usable := listWidth - chevronRoom
 			label := labelWidth
 			// Narrow terminals retain the object name. Secondary detail uses the
 			// remaining space; the selected row can use the hint line as well.
-			if listWidth < 54 {
-				label = min(listWidth, max(label, uniseg.StringWidth(name)))
+			if usable < 54 {
+				label = min(usable, max(label, uniseg.StringWidth(name)))
 			}
 			put(s, margin, y, label, name, style)
-			room := listWidth - label - 1
+			room := usable - label - 1
 			if room > 0 {
 				put(s, margin+label+1, y, room, r.detail, detailStyle)
+			}
+			if chevronRoom > 0 {
+				put(s, margin+listWidth-2, y, 2, " ›", detailStyle)
 			}
 			if selected && uniseg.StringWidth(name) > label {
 				selectionHint = strings.TrimSpace(title)
@@ -473,11 +588,7 @@ func (w *workspace) keyHints(p *page, v content, r *row, width int) string {
 				verb = "打开"
 			}
 		}
-		if r.forward {
-			primary = "↑↓ 选择  Enter/→ " + verb
-		} else {
-			primary = "↑↓ 选择  Enter " + verb
-		}
+		primary = "↑↓ 选择  Enter " + verb
 	case p.copyText != "":
 		primary = "↑↓ 阅读  Enter/c 复制全文  s 另存"
 	case len(v.rows) == 0:
@@ -487,12 +598,11 @@ func (w *workspace) keyHints(p *page, v content, r *row, width int) string {
 		}
 	}
 	back := "Esc 返回"
-	if p.filter != "" && len(w.pages) == 1 {
-		back = "Esc 清除筛选"
+	if p.filter != "" {
+		back = "Esc 清筛选"
 	}
 	if width < 45 {
 		primary = strings.TrimPrefix(primary, "↑↓ 选择  ")
-		primary = strings.Replace(primary, "Enter/→ ", "Enter ", 1)
 		if p.filter != "" {
 			return fit(primary, width-uniseg.StringWidth(back)-5) + "  " + back + "  ?"
 		}
@@ -509,29 +619,15 @@ func (w *workspace) keyHints(p *page, v content, r *row, width int) string {
 		primary = strings.TrimPrefix(primary, "↑↓ 选择  ")
 	}
 	hints := fit(primary, width-uniseg.StringWidth(suffix)) + suffix
-	options := []string{"Ctrl+K 跳转", "/ 本页筛选", "r 刷新", "q 退出"}
+	options := []string{"Ctrl+K 搜索", "/ 筛选", "r 刷新", "q 退出"}
 	if p.stepSubView != nil {
-		options = append([]string{"[/] 切视图"}, options...)
-	}
-	if p.filter != "" {
-		options = append([]string{"退格 清除筛选"}, options...)
-	}
-	if p.bench != "" {
-		options = append([]string{"Tab 换项"}, options...)
+		options = append([]string{"←→ 切页签"}, options...)
 	}
 	if p.nextKey != "" {
 		options = append([]string{"F2 下一步"}, options...)
 	}
-	if p.shortcuts['n'] != "" {
+	if p.onNew != nil || p.shortcuts['n'] != "" {
 		options = append([]string{"n 新建"}, options...)
-	}
-	if hotkeys := rowHotkeySummary(v.rows); hotkeys != "" {
-		options = append([]string{hotkeys}, options...)
-	}
-	if r != nil && r.key == r.group && r.verb == "收起" {
-		options = append([]string{"→ 进入", "← 收起"}, options...)
-	} else if r != nil && r.key == r.group {
-		options = append([]string{"→ 展开"}, options...)
 	}
 	for _, opt := range options {
 		if primary != opt && uniseg.StringWidth(hints+"  "+opt) <= width {
@@ -633,7 +729,22 @@ func (w *workspace) drawOverlay(p *page, cols, height int, c palette) {
 	w.firstRow = p.scroll
 	for i := p.scroll; i < len(v.rows) && i < p.scroll+w.listHeight; i++ {
 		r := &v.rows[i]
+		if r.kind == rowSection {
+			put(s, x, y, room, "── "+r.title, c.accent)
+			y++
+			continue
+		}
 		style := c.base
+		if r.open == nil {
+			style = c.muted
+		} else {
+			switch r.kind {
+			case rowPrimary:
+				style = c.accent
+			case rowDanger:
+				style = c.warning
+			}
+		}
 		mark := "  "
 		if r == active {
 			style = c.selected
@@ -642,7 +753,8 @@ func (w *workspace) drawOverlay(p *page, cols, height int, c palette) {
 				s.SetContent(dx, y, ' ', nil, style)
 			}
 		}
-		put(s, x, y, room, mark+strings.TrimSpace(r.title+"  "+r.detail), style)
+		text := mark + strings.TrimSpace(actionDisplayTitle(r, p)+"  "+r.detail)
+		put(s, x, y, room, text, style)
 		y++
 	}
 	if len(v.rows) == 0 {
@@ -657,13 +769,21 @@ func (w *workspace) drawOverlay(p *page, cols, height int, c palette) {
 	hint := "↑↓ 选择  Enter 应用  Esc 取消  / 筛选"
 	if p.palette {
 		hint = "输入搜索  ↑↓ 选择  Enter 直达  Esc 关闭"
-	} else if p.nextKey == "preview" {
-		hint = "Space 勾选  F2 核对  Esc 取消"
 	} else if w.filtering {
 		hint = "↑↓ 选择  Enter 应用  Esc 取消"
-		if p.nextKey != "" {
+		if p.nextKey != "" || p.onSubmit != nil {
 			hint = "Enter 完成筛选  Esc 取消"
 		}
+	} else if p.onSubmit != nil {
+		if active != nil && active.toggle != nil {
+			hint = "Space 勾选模型  Enter 提交创建  Esc 取消  / 筛选"
+		} else if len(v.rows) <= 1 {
+			hint = "Enter 输入名称并提交  Esc 取消"
+		} else {
+			hint = "Enter 编辑  Space 勾选模型  Esc 取消"
+		}
+	} else if p.nextKey == "preview" {
+		hint = "Space 勾选  F2 核对  Esc 取消"
 	}
 	if w.notice != "" {
 		hint = w.notice

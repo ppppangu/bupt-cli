@@ -102,7 +102,14 @@ func (w *workspace) requestQuit() {
 }
 
 func (w *workspace) triggerPrimary(p *page) bool {
-	if p.nextKey == "" || p.build == nil || p.loading || p.problem != "" || p.blockedByLogin || p.submitting {
+	if p.loading || p.problem != "" || p.blockedByLogin || p.submitting {
+		return false
+	}
+	if p.onSubmit != nil {
+		p.onSubmit()
+		return true
+	}
+	if p.nextKey == "" || p.build == nil {
 		return false
 	}
 	for _, r := range p.build().rows {
@@ -255,7 +262,11 @@ func (w *workspace) mouse(e *tcell.EventMouse) {
 		if i < len(v.rows) && v.rows[i].open != nil {
 			w.current().interacted = true
 			w.current().selectRow(v.rows, i)
-			w.activate()
+			if v.rows[i].toggle != nil {
+				v.rows[i].toggle()
+			} else {
+				w.activate()
+			}
 		}
 	}
 }
@@ -291,7 +302,7 @@ func (w *workspace) handleKey(e *tcell.EventKey) {
 		}
 		return
 	}
-	if w.filtering && w.current().nextKey != "" && e.Key() == tcell.KeyF2 {
+	if w.filtering && (w.current().nextKey != "" || w.current().onSubmit != nil) && e.Key() == tcell.KeyF2 {
 		w.filtering = false
 	}
 	if e.Key() == tcell.KeyCtrlK && w.input == nil && !w.current().submitting {
@@ -334,7 +345,15 @@ func (w *workspace) handleKey(e *tcell.EventKey) {
 		w.edge(false)
 	case tcell.KeyEnd:
 		w.edge(true)
-	case tcell.KeyTab, tcell.KeyBacktab:
+		case tcell.KeyTab, tcell.KeyBacktab:
+		if !p.overlay && p.stepSubView != nil {
+			delta := 1
+			if e.Key() == tcell.KeyBacktab {
+				delta = -1
+			}
+			p.stepSubView(delta)
+			return
+		}
 		v := w.view(p)
 		direction, start := 1, p.focus+1
 		if e.Key() == tcell.KeyBacktab {
@@ -355,14 +374,16 @@ func (w *workspace) handleKey(e *tcell.EventKey) {
 	case tcell.KeyRight:
 		p.interacted = true
 		if !w.disclose(true) {
-			if r := p.selected(w.view(p)); r != nil && r.forward {
+			if !p.overlay && p.stepSubView != nil && p.filter == "" {
+				p.stepSubView(1)
+			} else if r := p.selected(w.view(p)); r != nil && r.forward {
 				w.activate()
 			}
 		}
 	case tcell.KeyEnter:
 		w.activate()
 	case tcell.KeyEscape:
-		if len(w.pages) == 1 && p.filter != "" {
+		if p.filter != "" {
 			w.clearFilter(p)
 		} else {
 			w.back()
@@ -376,7 +397,11 @@ func (w *workspace) handleKey(e *tcell.EventKey) {
 	case tcell.KeyLeft:
 		p.interacted = true
 		if !w.disclose(false) {
-			w.back()
+			if !p.overlay && p.stepSubView != nil && p.filter == "" {
+				p.stepSubView(-1)
+			} else {
+				w.back()
+			}
 		}
 	case tcell.KeyRune:
 		r := e.Rune()
@@ -390,7 +415,7 @@ func (w *workspace) handleKey(e *tcell.EventKey) {
 			return
 		}
 		if !p.overlay && len(w.tabs) > 0 && r >= '1' && r <= rune('0'+len(w.tabs)) {
-			w.switchTab(int(r - '1'))
+			w.selectTab(int(r - '1'))
 			return
 		}
 		if !p.overlay && p.stepSubView != nil {
@@ -402,6 +427,10 @@ func (w *workspace) handleKey(e *tcell.EventKey) {
 				p.stepSubView(1)
 				return
 			}
+		}
+		if !p.overlay && r == 'n' && p.onNew != nil {
+			p.onNew()
+			return
 		}
 		if id := p.shortcuts[r]; id != "" {
 			v := w.view(p)
@@ -427,8 +456,13 @@ func (w *workspace) handleKey(e *tcell.EventKey) {
 		case 'q':
 			w.requestQuit()
 		case ' ':
-			if item := p.selected(w.view(p)); item != nil && (item.verb == "勾选" || item.verb == "取消勾选") {
-				w.activate()
+			if item := p.selected(w.view(p)); item != nil && !p.submitting {
+				if item.toggle != nil {
+					p.interacted = true
+					item.toggle()
+				} else if item.verb == "勾选" || item.verb == "取消勾选" {
+					w.activate()
+				}
 			}
 		case 'j':
 			w.travel(1)
@@ -479,7 +513,7 @@ func (w *workspace) handleText(e *tcell.EventKey) {
 			}
 		} else {
 			w.filtering = false
-			if p.overlay && p.nextKey == "" {
+			if p.overlay && p.nextKey == "" && p.onSubmit == nil {
 				w.activate()
 				return
 			}

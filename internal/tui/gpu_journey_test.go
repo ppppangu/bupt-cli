@@ -90,12 +90,19 @@ func TestInstanceListShowsSSHAndExpiryAtEveryWidth(t *testing.T) {
 	for _, cols := range []int{120, 80, 60} {
 		w.screen.(tcell.SimulationScreen).SetSize(cols, 24)
 		w.draw()
-		line := navLine(w, w.listTop)
-		if !strings.Contains(line, "SSH 就绪 · 平台预留剩余 20 分钟") || strings.Contains(line, "选中项摘要") != (cols == 120) {
+		line := navLine(w, w.listTop+1)
+		if !strings.Contains(line, "SSH 就绪 · 平台预留剩余 20 分钟") || strings.Contains(navLine(w, w.listTop), "选中项摘要") != (cols == 120) {
 			t.Errorf("unexpected %d-column instance row: %s", cols, line)
 		}
-		if cols == 120 && !strings.Contains(navLine(w, w.listTop+4), "平台预留到期") {
-			t.Fatal("wide preview missing the absolute expiry")
+		if cols == 120 {
+			var preview strings.Builder
+			for y := w.listTop; y < w.listTop+w.listHeight; y++ {
+				preview.WriteString(navLine(w, y))
+				preview.WriteByte('\n')
+			}
+			if !strings.Contains(preview.String(), "平台预留到期") {
+				t.Fatal("wide preview missing the absolute expiry")
+			}
 		}
 		if !w.redrawAt.Equal(expires.Add(-19 * time.Minute)) {
 			t.Fatal("the idle countdown would not update", w.redrawAt)
@@ -107,8 +114,8 @@ func TestInstanceListShowsSSHAndExpiryAtEveryWidth(t *testing.T) {
 	}{{time.Time{}, "到期待确认"}, {time.Now().Add(-time.Minute), "已到期"}} {
 		i.ExpiresAt = tc.expiry
 		w.draw()
-		if !strings.Contains(navLine(w, w.listTop), tc.want) || !w.redrawAt.IsZero() {
-			t.Fatal(navLine(w, w.listTop), w.redrawAt)
+		if !strings.Contains(navLine(w, w.listTop+1), tc.want) || !w.redrawAt.IsZero() {
+			t.Fatal(navLine(w, w.listTop+1), w.redrawAt)
 		}
 	}
 }
@@ -138,7 +145,7 @@ func TestReallocateComputeExplainsPriceAndNextSSHStep(t *testing.T) {
 	for _, width := range []int{60, 80} {
 		screen.SetSize(width, 24)
 		w.draw()
-		if line := navLine(w, w.listTop); !strings.Contains(line, "已释放") {
+		if line := navLine(w, w.listTop+1); !strings.Contains(line, "已释放") {
 			t.Fatalf("allocation status hidden at %d columns: %q", width, line)
 		}
 	}
@@ -340,6 +347,10 @@ func TestFirstInstanceFromKeyboardKeepsTemplateAndPreviewsBeforeCreating(t *test
 		t.Fatal(w.notice)
 	}
 	click(t, w, "limit")
+	if w.current().title != "运行上限" {
+		t.Fatalf("expected runtime picker, got %q", w.current().title)
+	}
+	click(t, w, "__custom__")
 	if err := w.input.done("20m"); err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +363,7 @@ func TestFirstInstanceFromKeyboardKeepsTemplateAndPreviewsBeforeCreating(t *test
 		content = append(content, r.title, r.detail)
 	}
 	display := strings.Join(content, "\n")
-	for _, want := range []string{"--my-lab", "4 核", "12288 MiB", "A100", "预计截止", "停止并释放资源"} {
+	for _, want := range []string{"--my-lab", "4 核", "12 GiB", "A100", "预计截止", "停止并释放算力"} {
 		if !strings.Contains(display, want) {
 			t.Errorf("review missing %q: %s", want, display)
 		}
@@ -477,13 +488,17 @@ func TestManagedCountdownUsesCurrentCycleAndEarlierBoundary(t *testing.T) {
 	w.computeHome()
 	w.screen.(tcell.SimulationScreen).SetSize(60, 24)
 	w.draw()
-	if !strings.Contains(navLine(w, w.listTop), "30 分钟后停止并释放") {
-		t.Fatal(navLine(w, w.listTop))
+	if !strings.Contains(navLine(w, w.listTop+1), "30 分钟后停止并释放") {
+		t.Fatal(navLine(w, w.listTop+1))
 	}
 	click(t, w, "101")
-	facts := strings.Join(w.view(w.current()).facts, " ")
-	if !strings.Contains(facts, "平台预留到期") || !strings.Contains(facts, "本次托管截止") {
-		t.Fatal(facts)
+	var detailLines []string
+	for _, r := range w.view(w.current()).rows {
+		detailLines = append(detailLines, r.title+" "+r.detail)
+	}
+	detailText := strings.Join(detailLines, "\n")
+	if !strings.Contains(detailText, "平台预留到期") || !strings.Contains(detailText, "本次托管截止") {
+		t.Fatal(detailText)
 	}
 	if row, ok := objectRow(t, w, "progress"); !ok || row.command != "bupt status current" {
 		t.Fatal(row)
@@ -620,11 +635,8 @@ func TestUploadRunAndReadOutputOnSelectedInstance(t *testing.T) {
 		t.Fatal("upload did not return to the next action on the target instance")
 	}
 	click(t, w, "job")
-	click(t, w, "0")
-	typeTrialText(w, "python")
-	trialKey(w, tcell.KeyEnter)
-	click(t, w, "add")
-	typeTrialText(w, "train.py")
+	click(t, w, "cmd")
+	typeTrialText(w, "python train.py")
 	trialKey(w, tcell.KeyEnter)
 	click(t, w, "preview")
 	waitFor(t, w, func() bool { return !w.current().loading })

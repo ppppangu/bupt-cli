@@ -115,7 +115,7 @@ func joinNews(before, after []domain.PortalNewsItem) []domain.PortalNewsItem {
 // Each cursor request captures its own immutable prefix. Only fetchPage's
 // generation-checked callback publishes the result to the event loop.
 func (w *workspace) newsList() {
-	p := &page{title: "平台动态", command: "bupt news", queryMethod: "portal.read"}
+	p := &page{title: "平台公告", command: "bupt news", queryMethod: "portal.read"}
 	var load func([]domain.PortalNewsItem, []string, string)
 	load = func(before []domain.PortalNewsItem, visited []string, cursor string) {
 		p.load = func(ctx context.Context) (func() content, error) {
@@ -139,7 +139,7 @@ func (w *workspace) newsList() {
 			items := joinNews(before, doc.Data.Items)
 			next := doc.Data.NextCursor
 			return func() content {
-				v := content{empty: "暂无平台动态。"}
+				v := content{empty: "暂无平台公告。"}
 				if doc.Data.UnreadCount != nil && len(items) > 0 {
 					v.facts = []string{fmt.Sprintf("已显示 %d 条 · 未读 %d 条", len(items), *doc.Data.UnreadCount)}
 				}

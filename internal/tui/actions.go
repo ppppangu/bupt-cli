@@ -15,14 +15,16 @@ import (
 )
 
 type change struct {
-	title, method string
-	args          []string
-	params        map[string]any
-	facts         []string
-	resources     []string
-	deleteName    string
-	task          bool
-	afterSubmit   func()
+	title, method   string
+	args            []string
+	params          map[string]any
+	facts           []string
+	resources       []string
+	deleteName      string
+	confirmPrompt   string
+	confirmMismatch string
+	task            bool
+	afterSubmit     func()
 }
 
 func (w *workspace) terminalReview(title, detail string, args []string, action TerminalAction) {
@@ -30,12 +32,24 @@ func (w *workspace) terminalReview(title, detail string, args []string, action T
 }
 func (w *workspace) terminalConfirmation(title, detail string, args []string, apply func()) {
 	display := cmdline(args...)
-	w.local(title, display, func() content {
-		return content{facts: []string{detail}, rows: []row{
-			link("back", "返回", "取消操作", "", w.back),
-			link("apply", title, "在当前终端执行", display, apply),
-		}}
-	})
+	p := &page{
+		title:   title,
+		command: display,
+		nextKey: "apply",
+		build: func() content {
+			goBtn := primaryLink("apply", "确认"+title, "在当前终端执行", display, apply)
+			goBtn.verb = "执行"
+			return content{
+				facts: []string{detail},
+				rows: []row{
+					sectionHeader("term-confirm", "确认执行"),
+					goBtn,
+					link("back", "返回", "取消操作", "", w.back),
+				},
+			}
+		},
+	}
+	w.push(p)
 }
 func (w *workspace) review(op change) {
 	if w.Cached {
@@ -64,7 +78,7 @@ func (w *workspace) review(op change) {
 			}
 		}
 		if name, ok := params["name"].(string); ok {
-			lines = append(lines, "实例名称  "+name)
+			lines = append(lines, "服务器名称  "+name)
 		}
 		if len(plan.ResourceConstraints) == 0 {
 			lines = append(lines, op.resources...)
@@ -77,13 +91,13 @@ func (w *workspace) review(op change) {
 				for _, field := range plan.ResourceConstraints[group] {
 					switch field.Type {
 					case "GPU":
-						hardware = append(hardware, gpuConstraint(field.Value))
+						hardware = append(hardware, formatGPUOption(field.Value))
 					case "CPU":
 						hardware = append(hardware, field.Value+" 核")
 					case "Memory":
-						hardware = append(hardware, field.Value+" MiB 内存")
+						hardware = append(hardware, formatMiBValue(field.Value)+" 内存")
 					case "AccelDisk":
-						hardware = append(hardware, field.Value+" MiB 加速磁盘")
+						hardware = append(hardware, formatMiBValue(field.Value)+" 加速磁盘")
 					}
 				}
 				if len(hardware) != 0 {
@@ -108,16 +122,33 @@ func (w *workspace) review(op change) {
 			}
 			lines = append(lines, "学校估价  "+plan.PointsPerDay+" 积分/天", plan.BillingStart)
 		}
-		v := w.textContent(strings.Join(lines, "\n"))
-		v.rows = append(v.rows, navLink("back", "返回修改", "保留本次填写的内容", "", w.back))
-		submit := link("submit", "确认"+op.title, "执行已核对的操作", command, func() {
+		v := content{fullWidth: true}
+		v.rows = append(v.rows, sectionHeader("review-info", "操作核对"))
+		for _, r := range w.textContent(strings.Join(lines, "\n")).rows {
+			r.kind = rowInfo
+			v.rows = append(v.rows, r)
+		}
+		destructive := op.deleteName != "" || op.method == "down" || op.method == "instance.delete" || op.method == "job.cancel" || op.method == "snapshot.delete"
+		makeSubmit := primaryLink
+		if destructive {
+			makeSubmit = dangerLink
+		}
+		submit := makeSubmit("submit", "确认"+op.title, "按 Enter 或 F2 提交已核对的操作", command, func() {
 			if op.method == "instance.create" || op.method == "instance.restore" {
 				params["max_points_per_day"] = plan.PointsPerDay
 			}
 			if op.deleteName != "" {
-				w.edit("输入实例 ID "+op.deleteName+" 确认永久删除", "", func(input string) error {
+				promptText := op.confirmPrompt
+				if promptText == "" {
+					promptText = "输入服务器 ID " + op.deleteName + " 确认永久删除"
+				}
+				mismatchText := op.confirmMismatch
+				if mismatchText == "" {
+					mismatchText = "服务器 ID 不匹配"
+				}
+				w.edit(promptText, "", func(input string) error {
 					if input != op.deleteName {
-						return fmt.Errorf("实例 ID 不匹配")
+						return fmt.Errorf("%s", mismatchText)
 					}
 					params["confirm"] = input
 					w.submit(p, op, params)
@@ -128,10 +159,17 @@ func (w *workspace) review(op change) {
 			}
 		})
 		submit.verb = "确认" + op.title
-		v.rows = append(v.rows, submit)
+		backRow := navLink("back", "返回修改", "保留本次填写的内容", "", w.back)
+		v.rows = append(v.rows, sectionHeader("review-act", "确认操作"))
+		if destructive {
+			v.rows = append(v.rows, backRow, submit)
+		} else {
+			v.rows = append(v.rows, submit, backRow)
+		}
 		return v
 	})
 
+	p.nextKey = "submit"
 	p.unsubmitted = true
 	w.push(p)
 }
@@ -281,14 +319,14 @@ func (w *workspace) trackInstance(op change, ref string, task bool) {
 }
 func (w *workspace) endReview(i domain.Instance) {
 	id := string(i.ID)
-	w.review(change{title: "停止并归还算力", method: "down", args: []string{"compute", "lease", "end", id, "--cleanup", "release"}, params: map[string]any{"target": id, "cleanup": "release"}, facts: []string{i.Name + " · " + id, domain.BillingNoticeRelease}})
+	w.review(change{title: "停止并释放算力", method: "down", args: []string{"compute", "lease", "end", id, "--cleanup", "release"}, params: map[string]any{"target": id, "cleanup": "release"}, facts: []string{i.Name + " · " + id, domain.BillingNoticeRelease}})
 }
 func (w *workspace) deleteReview(i domain.Instance) {
 	id := string(i.ID)
-	w.review(change{title: "永久删除实例及磁盘", method: "instance.delete", args: []string{"compute", "instance", "delete", id, "--confirm", id}, params: map[string]any{"target": id}, facts: []string{i.Name + " · " + id, "平台将永久删除实例及其实例磁盘。"}, deleteName: string(i.ID), task: true})
+	w.review(change{title: "永久删除服务器及磁盘", method: "instance.delete", args: []string{"compute", "instance", "delete", id, "--confirm", id}, params: map[string]any{"target": id}, facts: []string{i.Name + " · " + id, "平台将永久删除此服务器及其实例磁盘（不影响云端网盘）。"}, deleteName: string(i.ID), confirmPrompt: "输入服务器 ID " + id + " 确认永久删除", confirmMismatch: "服务器 ID 不匹配", task: true})
 }
 func (w *workspace) cancelReview(r domain.Run) {
-	w.review(change{title: "取消作业", method: "job.cancel", args: []string{"compute", "job", "cancel", r.ID}, params: map[string]any{"target": r.ID}, facts: []string{r.Name + " · " + r.ID, "作业终止后按周期策略清理 · " + label(r.Policy.Cleanup)}})
+	w.review(change{title: "取消后台任务", method: "job.cancel", args: []string{"compute", "job", "cancel", r.ID}, params: map[string]any{"target": r.ID}, facts: []string{r.Name + " · " + r.ID, "任务终止后按当前托管策略清理 · " + label(r.Policy.Cleanup)}})
 }
 
 func (w *workspace) field(key, title string, dest *string, placeholder string, changed ...func()) row {
@@ -309,44 +347,111 @@ func (w *workspace) field(key, title string, dest *string, placeholder string, c
 	return r
 }
 
+func splitShellCommand(line string) ([]string, error) {
+	var args []string
+	var cur strings.Builder
+	var quote rune
+	inToken := false
+	escaped := false
+	for _, r := range line {
+		switch {
+		case escaped:
+			cur.WriteRune(r)
+			escaped = false
+			inToken = true
+		case r == '\\' && quote != '\'':
+			escaped = true
+			inToken = true
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			} else {
+				cur.WriteRune(r)
+			}
+		case r == '\'' || r == '"':
+			quote = r
+			inToken = true
+		case r == ' ' || r == '\t' || r == '\n':
+			if inToken {
+				args = append(args, cur.String())
+				cur.Reset()
+				inToken = false
+			}
+		default:
+			cur.WriteRune(r)
+			inToken = true
+		}
+	}
+	if escaped {
+		return nil, fmt.Errorf("命令末尾有未结束的转义符 \\")
+	}
+	if quote != 0 {
+		return nil, fmt.Errorf("命令中有未闭合的引号 %c", quote)
+	}
+	if inToken {
+		args = append(args, cur.String())
+	}
+	return args, nil
+}
+
 func (w *workspace) jobForm(i domain.Instance) {
 	id := string(i.ID)
-	var argv = []string{""}
-	w.local("提交后台作业", "bupt compute job run --help", func() content {
+	commandLine := ""
+	w.local("提交后台任务", "bupt compute job run --help", func() content {
+		argv, parseErr := splitShellCommand(commandLine)
 		args := append([]string{"compute", "job", "run", "--detach", "--instance", id, "--"}, argv...)
-		facts := []string{"实例 " + i.Name + " · 示例命令  python train.py", "作业结束或达到时限后，按本次托管策略清理。"}
-		if r := w.instanceRun(i); r != nil {
-			facts = append(facts, runDeadline(*r))
-			if r.NodeID != "" {
-				facts = append(facts, "运行节点  "+string(r.NodeID))
-			}
-		}
+		facts := []string{"服务器 " + i.Name + " · 断网不中断，任务结束或到期后按托管策略清理"}
 		v := content{facts: facts}
-		for j, s := range argv {
-			title := "可执行文件"
-			if j > 0 {
-				title = fmt.Sprintf("参数 %d", j)
+		v.rows = append(v.rows, sectionHeader("job-env", "运行环境"), info("目标服务器", i.Name+"（"+id+"）"))
+		if r := w.instanceRun(i); r != nil {
+			v.rows = append(v.rows, info("托管截止", runDeadline(*r)))
+			if r.NodeID != "" {
+				v.rows = append(v.rows, info("运行节点", string(r.NodeID)))
 			}
-			detail := s
-			if j == 0 && s == "" {
-				detail = "例如 python"
-			}
-			v.rows = append(v.rows, link(fmt.Sprint(j), title, detail, "", func() { w.edit(title, s, func(val string) error { argv[j] = val; return nil }) }))
 		}
-		v.rows = append(v.rows, link("add", "+ 添加参数", "例如 train.py，每项单独填写", "", func() { w.edit("新参数", "", func(val string) error { argv = append(argv, val); return nil }) }))
-		if len(argv) > 1 {
-			v.rows = append(v.rows, link("remove", "移除末尾参数", argv[len(argv)-1], "", func() { argv = argv[:len(argv)-1] }))
+		detail := commandLine
+		if detail == "" {
+			detail = "回车输入完整命令，例如 python train.py --epochs 10"
+		} else if parseErr != nil {
+			detail = commandLine + "（" + parseErr.Error() + "）"
 		}
-		v.rows = append(v.rows, primaryLink("preview", "预览作业", "提交后可从作业记录查看日志", cmdline(args...), func() {
-			if strings.TrimSpace(argv[0]) == "" {
-				w.notice = "请先填写可执行文件"
-				return
-			}
-			w.review(change{title: "提交作业", method: "job.run", args: args, params: map[string]any{"target": id, "command": append([]string{}, argv...), "detach": true, "inherit_policy": true}, facts: facts})
-		}))
+		cmdRow := link("cmd", "启动命令", detail, "", func() {
+			w.edit("输入后台运行命令（如 python train.py --epochs 10）", commandLine, func(val string) error {
+				val = strings.TrimSpace(val)
+				if val == "" {
+					commandLine = ""
+					return nil
+				}
+				if _, err := splitShellCommand(val); err != nil {
+					return err
+				}
+				commandLine = val
+				return nil
+			})
+		})
+		cmdRow.verb = "编辑命令"
+		v.rows = append(v.rows,
+			sectionHeader("job-cmd", "任务命令"),
+			cmdRow,
+			sectionHeader("job-go", "提交"),
+			primaryLink("preview", "核对并提交后台任务", "提交后可在「后台任务」查看 stdout / stderr 日志", cmdline(args...), func() {
+				parsed, err := splitShellCommand(commandLine)
+				if err != nil {
+					w.notice = err.Error()
+					return
+				}
+				if len(parsed) == 0 {
+					w.current().key = "cmd"
+					w.notice = "请先输入要运行的命令，例如 python train.py"
+					return
+				}
+				reviewFacts := append(slices.Clone(facts), "运行命令  "+commandLine)
+				w.review(change{title: "提交后台任务", method: "job.run", args: args, params: map[string]any{"target": id, "command": parsed, "detach": true, "inherit_policy": true}, facts: reviewFacts})
+			}),
+		)
 		return v
 	})
 	p := w.current()
 	p.nextKey = "preview"
-	p.dirty = func() bool { return strings.TrimSpace(argv[0]) != "" || len(argv) > 1 }
+	p.dirty = func() bool { return strings.TrimSpace(commandLine) != "" }
 }

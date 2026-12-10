@@ -37,7 +37,7 @@ func TestComputeGroupDisclosureFilterAndMouse(t *testing.T) {
 		t.Fatal(got)
 	}
 	// Switch to Tab 2's quota/preset sub-view where the collapsible "更多算力服务" group lives.
-	p.setComputeSub("quota")
+	p.setSubView("quota")
 	idx := slices.Index(keys(), "group/more")
 	if idx < 0 {
 		t.Fatal("missing group/more on quota sub-tab", keys())
@@ -153,7 +153,7 @@ func TestComputeRemoteOrderPagingIdentityAndFreshState(t *testing.T) {
 	w := fixtureWorkspace(t, b)
 	wait := func() { waitFor(t, w, func() bool { return !w.current().loading }) }
 	w.switchTab(tabCompute)
-	w.current().setComputeSub("quota")
+	w.current().setSubView("quota")
 	click(t, w, "group/more")
 	click(t, w, "remote")
 	click(t, w, "remote.order")

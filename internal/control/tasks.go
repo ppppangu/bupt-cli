@@ -204,6 +204,11 @@ func (c *Controller) buildTaskFromSnapshot(ctx context.Context, profile, op stri
 		if dom == "" {
 			dom = scalarResource(spec.Options["domain"])
 		}
+		if gid == "" || gid == "0" {
+			if err := checkPersonalCreateQuota(s, dom, constraints); err != nil {
+				return t, err
+			}
+		}
 		t.Type = "CreateAppTask"
 		t.Payload = map[string]any{"appSpecEid": specID.Number(), "appName": name, "gid": gid.Number(), "emailAddr": email, "billId": bill, "usage": usage, "resourceConstraints": constraints, "domain": dom}
 		if raw, ok := spec.Options["resourceConstraints"]; !ok || raw == nil || raw == "" {

@@ -289,32 +289,47 @@ func (w *workspace) reviewForm(request formRequest, preview bool, title string, 
 			submit.params[binding] = token
 		}
 		return func() content {
-			v := w.textContent(out)
-			if len(summary) > 0 {
-				v = w.textContent(strings.Join(summary, "\n"))
+			if !preview {
+				return w.textContent(out)
 			}
-			if preview {
-				back := link("back", "返回编辑", "", "", w.back)
-				back.verb = "返回编辑"
-				if !canSubmit {
-					v.rows = append(v.rows, back)
-					return v
-				}
-				confirm := link("submit", "确认"+title, "", command, func() { w.submitForm(p, requestKey, submit) })
-				confirm.verb = "确认提交"
-				if len(summary) > 0 {
-					v.rows = append(v.rows, back, confirm, navLink("details", "查看完整预览", "", command, func() { w.textPage("完整预览", command, out) }))
-				} else {
-					v.rows = append([]row{back, confirm}, v.rows...)
-				}
+			v := content{fullWidth: true}
+			v.rows = append(v.rows, sectionHeader("form-review-info", "操作核对"))
+			displayText := out
+			if len(summary) > 0 {
+				displayText = strings.Join(summary, "\n")
+			}
+			for _, r := range w.textContent(displayText).rows {
+				r.kind = rowInfo
+				v.rows = append(v.rows, r)
+			}
+			v.rows = append(v.rows, sectionHeader("form-review-act", "确认提交"))
+			back := navLink("back", "返回编辑", "取消本次提交", "", w.back)
+			back.verb = "返回编辑"
+			if !canSubmit {
+				v.rows = append(v.rows, back)
+				return v
+			}
+			confirm := primaryLink("submit", "确认"+title, "按 Enter 或 F2 提交", command, func() { w.submitForm(p, requestKey, submit, title, summary) })
+			confirm.verb = "确认提交"
+			if strings.Contains(title, "删除") || strings.Contains(title, "移除") || strings.Contains(title, "取消") {
+				confirm.kind = rowDanger
+				v.rows = append(v.rows, back, confirm)
+			} else {
+				v.rows = append(v.rows, confirm, back)
+			}
+			if len(summary) > 0 {
+				v.rows = append(v.rows, navLink("details", "查看原始预览 JSON", "开发排查用完整字段", command, func() { w.textPage("完整预览", command, out) }))
 			}
 			return v
 		}, nil
 	}
+	if preview {
+		p.nextKey = "submit"
+	}
 	w.push(p)
 }
 
-func (w *workspace) submitForm(p *page, key string, request formRequest) {
+func (w *workspace) submitForm(p *page, key string, request formRequest, title string, summary []string) {
 	if p.submitting || w.current() != p {
 		return
 	}
@@ -361,7 +376,25 @@ func (w *workspace) submitForm(p *page, key string, request formRequest) {
 				return
 			}
 			p.load = nil
+			p.nextKey = ""
 			p.build = func() content {
+				if len(summary) > 0 {
+					v := content{fullWidth: true, facts: []string{"已完成 · " + title}}
+					for _, line := range summary {
+						v.rows = append(v.rows, row{kind: rowInfo, prose: true, title: line})
+					}
+					v.rows = append(v.rows, sectionHeader("done-act", "下一步"))
+					if checkout {
+						v.rows = append(v.rows, primaryLink("orders", "查看我的订单", "核对学校订单与付款状态", "bupt remote order", orders))
+					} else if request.method == "compute.quota.request" {
+						v.rows = append(v.rows, primaryLink("requests", "查看我的申请", "查询学校审批进度", "bupt compute request", func() { w.computeList("request", "我的申请", "request", 1) }))
+					}
+					v.rows = append(v.rows,
+						navLink("done-back", "返回上一级", "", "", w.back),
+						navLink("raw-result", "查看原始返回 JSON", "排查用完整字段", p.command, func() { w.textPage(title+" · 返回详情", p.command, out) }),
+					)
+					return v
+				}
 				v := w.textContent(out)
 				if checkout {
 					v.rows = append([]row{navLink("orders", "查看我的订单", "核对学校订单与付款状态", "bupt remote order", orders)}, v.rows...)

@@ -22,8 +22,9 @@ type ChatMessage struct {
 }
 
 type TrialDelta struct {
-	Text   string `json:"text,omitempty"`
-	Finish string `json:"finish_reason,omitempty"`
+	Text      string `json:"text,omitempty"`
+	Reasoning string `json:"reasoning,omitempty"`
+	Finish    string `json:"finish_reason,omitempty"`
 }
 
 type TrialInput struct {
@@ -80,7 +81,7 @@ func TrialFor(m PortalModel) (ModelTrial, error) {
 			t.Title = "解释网络概念"
 			question = "用一句话解释 TCP 为什么需要确认。"
 		}
-		t.Sample = TrialInput{Texts: []string{question}, MaxTokens: 128}
+		t.Sample = TrialInput{Texts: []string{question}, MaxTokens: 1024}
 	case "embedding":
 		t.Title = "比较两句话的语义"
 		texts := []string{"图书馆何时闭馆？", "我想知道图书馆的开放时间。"}
@@ -215,7 +216,7 @@ func (m PortalModel) TrialRequest(in TrialInput) (TrialRequest, error) {
 		}
 		n := in.MaxTokens
 		if n == 0 {
-			n = 128
+			n = 1024
 		}
 		if n < 1 || n > 4096 {
 			return r, E("INVALID_TRIAL_INPUT", "试用的输出上限为 1 至 4096 Token。")
@@ -347,6 +348,7 @@ type TrialResult struct {
 	Kind       string       `json:"kind"`
 	ElapsedMS  int64        `json:"elapsed_ms"`
 	Answer     string       `json:"answer,omitempty"`
+	Reasoning  string       `json:"reasoning,omitempty"`
 	Finish     string       `json:"finish_reason,omitempty"`
 	Vectors    [][]float64  `json:"embeddings,omitempty"`
 	Ranked     []RankedText `json:"results,omitempty"`
@@ -359,6 +361,8 @@ func (r TrialResult) Summary() string {
 	case "chat":
 		if r.Answer != "" {
 			parts = append(parts, r.Answer)
+		} else if r.Reasoning != "" {
+			parts = append(parts, "思考过程：\n"+r.Reasoning)
 		} else {
 			parts = append(parts, "模型返回了空文本。")
 		}

@@ -235,8 +235,8 @@ class Terminal:
 def open_create(t):
     t.send("2")
     t.expect("我的服务器", "机型与报价")
-    t.send("]")
-    t.send("]")
+    t.send(b"\x1b[C")  # → 后台任务
+    t.send(b"\x1b[C")  # → 机型与报价
     t.expect("gpu-a")
     t.choose("gpu-a")
     t.expect("用此机型新建服务器")
@@ -244,18 +244,27 @@ def open_create(t):
     t.expect("服务器名称", "运行上限", "到期自动处理")
 
 
+def choose_runtime(t, value):
+    t.choose("运行上限")
+    t.expect("自定义时长…")
+    t.choose("自定义时长…", picker=True)
+    t.send("\x15" + value + "\r")
+    t.settle()
+
+
 def journey(t, workdir):
-    t.expect("大模型 API", "对话与调试")
+    t.expect("大模型 API", "API 密钥", "接入代码", "模型与价格")
     open_create(t)
     t.choose("服务器名称")
     t.send("discard-this")
     t.esc()
     t.expect("原值保留")
     t.edit("服务器名称", "pty-gpu")
-    t.edit("运行上限", "21m")
+    choose_runtime(t, "21m")
     t.choose("核对新建服务器")
     t.expect("1.25", "确认新建服务器")
-    t.choose("确认新建服务器")
+    # Confirm page immediately focuses primary submit button — pressing Enter submits directly!
+    t.send(b"\r")
     t.expect("pty-gpu", "连接 SSH", seconds=25)
     tui_mode = termios.tcgetattr(t.slave)
     t.choose("连接 SSH")
@@ -270,19 +279,21 @@ def journey(t, workdir):
     t.expect("确认仅停机（继续计费）")
     t.choose("确认仅停机（继续计费）")
     t.expect("已停止", seconds=21)
-    print("A: priced create → SSH input/output → same TUI → confirmed stop", flush=True)
+    print("A: priced create → direct Enter confirm → SSH I/O → same TUI → confirmed stop", flush=True)
 
     # Jump straight to Tab 1 (大模型 API) from deep inside instance detail.
     t.send("1")
     t.resize(70, 22)
-    t.expect("1大模型", "模型与价格")
+    t.expect("1大模型", "API 密钥")
     t.resize(110, 34)
     t.expect("1 大模型 API", "2 算力服务器", "3 存储资源", "4 账单", "5 账户管理")
-    t.choose("模型与价格")
+    t.send(b"\x1b[C")  # → 接入代码
+    t.expect("Base URL")
+    t.send(b"\x1b[C")  # → 模型与价格
     t.expect("fixture-chat", "0.25")
     t.choose("fixture-chat")
-    t.expect("对话与调试")
-    t.choose("对话与调试")
+    t.expect("开始对话与调试")
+    t.choose("开始对话与调试")
     t.expect("对话 · fixture-chat", "未选密钥")
     t.esc()
     t.expect("浏览态")
@@ -313,8 +324,9 @@ def journey(t, workdir):
     t.expect("保存到新文件")
     t.send("example.py\r")
     t.until(lambda: (Path(workdir) / "example.py").is_file(), "Python export")
-    t.choose("对话与调试")
-    t.expect("second-question", "Primary key")
+    t.esc()  # clear active page filter from t.choose("调用密钥")
+    t.esc()  # return to chat workbench
+    t.expect("对话 · fixture-chat", "second-question", "Primary key")
     print("C: Python export and retained multi-turn chat/key in the same TUI", flush=True)
 
     t.send("i")
@@ -327,7 +339,7 @@ def journey(t, workdir):
     t.esc()
     t.expect("浏览态")
     t.send("f")
-    t.expect("反馈邮件预览", "MODEL_RESULT_UNKNOWN", "结果或扣费待核查")
+    t.expect("反馈问题", "MODEL_RESULT_UNKNOWN", "结果或扣费待核查")
     t.esc()
     t.expect("结果未知")
     t.send("u")
@@ -344,25 +356,25 @@ def journey(t, workdir):
     t.expect("余额不足")
     print("B: streaming multi-turn chat, empty input, unknown response, expired key, insufficient balance", flush=True)
 
-    # Jump straight to Tab 4 (账单) and switch sub-tabs with '[' / ']'.
+    # Jump straight to Tab 4 (账单) and switch sub-tabs with Right arrow.
     t.send("4")
-    t.expect("总览", "当前余额")
-    t.send("]")
+    t.expect("总览", "模型积分余额")
+    t.send(b"\x1b[C")
     t.expect("大模型明细", "统计周期")
     t.choose("统计周期")
     t.expect("近 30 天")
     t.choose("近 30 天", picker=True)
     t.expect("统计周期  近 30 天")
-    t.send("]")
+    t.send(b"\x1b[C")
     t.expect("本期计量", "3.00 积分")
     t.expect("第 1 / 2 页")
     t.choose("下一页账单")
     t.expect("第 2 / 2 页", "bill-01")
-    t.send("]")
-    t.expect("当前余额")
+    t.send(b"\x1b[C")
+    t.expect("模型积分余额")
     t.send("r")
-    t.expect("当前余额", "27.25")
-    print("D: global tab switch, '['/']' sub-tabs, shared period, deduplicated points, detail pagination", flush=True)
+    t.expect("模型积分余额", "27.25")
+    print("D: global tab switch, ←/→ sub-tabs, shared period, deduplicated points, detail pagination", flush=True)
     t.quit()
 
 
@@ -375,7 +387,7 @@ def exercise_drafts(argv, workdir):
     for before, after, action in steps:
         t = Terminal(argv, workdir)
         try:
-            t.expect("大模型 API", "对话与调试")
+            t.expect("大模型 API", "API 密钥")
             open_create(t)
             if before:
                 t.expect(before)
@@ -386,7 +398,7 @@ def exercise_drafts(argv, workdir):
                 t.expect("服务器名称", before)
             if after:
                 t.edit("服务器名称", "session-only-label")
-                t.edit("运行上限", after)
+                choose_runtime(t, after)
                 if not before:
                     t.choose("创建方式")
                     t.expect("仅申请或分配")

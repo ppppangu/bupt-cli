@@ -7,10 +7,9 @@ import (
 func (w *workspace) helpHome() {
 	w.local(navigation.HelpTitle, "bupt help tutorial", func() content {
 		v := content{facts: []string{"工具故障可联系作者协助排查。", "账号、计费、审批和配额由学校管理部门处理。"}, rows: []row{
-			navLink("feedback-topics", "反馈问题", "按问题类型生成脱敏反馈模板", "bupt feedback --template", w.feedbackTopics),
+			navLink("feedback-topics", "反馈与联系作者", "复制作者邮箱或一键复制脱敏反馈模板", "bupt feedback", w.feedbackTopics),
 			navLink("usage-help", "使用帮助", "快捷键、大模型 API 与算力服务器指南", "bupt help tutorial", w.usageHelp),
 			navLink("diagnostics", "运行诊断", "检查程序与控制器并查看脱敏报告", "bupt doctor --report", func() { w.diagnosticPage(nil, nil) }),
-			navLink("author", "联系作者", "查看并复制作者邮箱", "bupt feedback", w.authorContact),
 		}}
 		return v
 	})
@@ -45,18 +44,22 @@ func (w *workspace) lessonLink(l navigation.Lesson, offerTutorials bool) row {
 			switch l.ID {
 			case "start":
 				lesson.rows = append(lesson.rows, navLink("home", "回到首页开始设置", "查看此设备当前需要的步骤", "bupt tui", func() {
-					for len(w.pages) > 1 {
-						w.back()
-					}
+					w.resetTabToRoot(tabAPI)
 				}))
 			case "api":
-				lesson.rows = append(lesson.rows, navLink("try", "打开对话与调试", "进入对话台或切换向量、重排调试", "bupt api model", func() { w.openDirectChatTrial() }))
+				lesson.rows = append(lesson.rows, navLink("try", "打开对话与调试", "进入对话台或切换向量、重排调试", "bupt api model", func() {
+					w.resetTabToRoot(tabAPI)
+					w.openDirectChatTrial()
+				}))
 			case "compute":
 				title := "新建服务器"
 				if w.Cached {
 					title = "浏览机型与报价"
 				}
-				lesson.rows = append(lesson.rows, navLink("templates", title, "选择服务器机型与规格", "bupt compute catalog", func() { w.chooseTemplate(); w.current().area = "compute" }))
+				lesson.rows = append(lesson.rows, navLink("templates", title, "选择服务器机型与规格", "bupt compute catalog", func() {
+					w.resetTabToRoot(tabCompute)
+					w.chooseTemplate()
+				}))
 			case "keys":
 				lesson.rows = append(lesson.rows, navLink("reference", "CLI 命令参考", "按命令浏览用法和参数", "bupt help --all", w.commandReference))
 			}

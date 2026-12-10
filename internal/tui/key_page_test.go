@@ -23,18 +23,27 @@ func TestKeyReviewReachableFromLastFilteredModel(t *testing.T) {
 	parent := w.current()
 	w.keyFormReturning(nil, parent, func(map[string]any) {})
 	waitFor(t, w, func() bool { return !w.current().loading })
+	if _, ok := findPortalRow(w.view(w.current()), "preview"); ok {
+		t.Fatal("explicit next-step preview row should not appear in key creation form")
+	}
 	click(t, w, "name")
 	typeTrialText(w, "课程")
 	trialKey(w, tcell.KeyEnter)
 	navType(w, "/course-24")
-	navPress(w, tcell.KeyEnter)
-	navPress(w, tcell.KeyEnter)
+	navPress(w, tcell.KeyEnter) // finish filter
+	navType(w, " ")             // Space toggles checkbox
 	if !strings.Contains(strings.Join(w.view(w.current()).facts, " "), "已选 1 个模型") {
 		t.Fatal("missing pinned selection count")
 	}
-	navPress(w, tcell.KeyF2)
+	navPress(w, tcell.KeyEnter) // Enter directly submits and pops up secondary confirmation
 	if w.current().title != "核对创建调用密钥" || !strings.Contains(strings.Join(w.view(w.current()).facts, " "), "course-24") || len(b.observed()) != 1 {
-		t.Fatal("review should show the fixed scope without creating a key")
+		t.Fatal("Enter on selected model should automatically pop up confirmation without creating a key")
+	}
+	// Esc returns to form, where pressing Space unticks and Enter validates selection.
+	w.back()
+	navType(w, " ")
+	if !strings.Contains(strings.Join(w.view(w.current()).facts, " "), "已选 0 个模型") {
+		t.Fatal("Space did not untick model")
 	}
 }
 
@@ -93,7 +102,9 @@ func TestKeyManagementPreservesScopeAndReturnsToSelection(t *testing.T) {
 	w.portalPage("key", "API Key", "bupt api key", nil)
 	list := w.current()
 	waitFor(t, w, func() bool { return !list.loading })
-	if w.view(list).rows[0].key != key.ID {
+	v := w.view(list)
+	firstIdx := actionFrom(v.rows, 0, 1)
+	if firstIdx < 0 || v.rows[firstIdx].key != key.ID {
 		t.Fatal("expected existing keys before the creation shortcut")
 	}
 	click(t, w, key.ID)

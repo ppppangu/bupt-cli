@@ -43,9 +43,12 @@ func metricLine(width int, name, amount string) string {
 	return name + strings.Repeat(" ", max(1, width-uniseg.StringWidth(amount)-uniseg.StringWidth(name))) + amount
 }
 
-// Data records can open a complete label and value when the table abbreviates them.
+// Data records render right-aligned values directly in place and can still open
+// full details on narrow terminals when needed.
 func (w *workspace) metricRow(key, name, amount, cmd string) row {
-	return navLink(key, metricLine(w.metricWidth(), name, amount), "", cmd, func() { w.textPage(name, cmd, name+"\n"+amount) })
+	r := link(key, name, amount, cmd, func() { w.textPage(name, cmd, name+"\n"+amount) })
+	r.metric = true
+	return r
 }
 func (w *workspace) metricWidth() int { cols, _ := w.screen.Size(); return max(18, cols-6) }
 
@@ -53,10 +56,11 @@ func (w *workspace) metricWidth() int { cols, _ := w.screen.Size(); return max(1
 func (w *workspace) staticMetric(key, name, amount string) []row {
 	width := w.metricWidth()
 	if uniseg.StringWidth(name)+2+uniseg.StringWidth(amount) <= width {
-		return []row{{key: key, title: metricLine(width, name, amount)}}
+		return []row{{kind: rowInfo, metric: true, key: key, title: name, detail: amount}}
 	}
 	rows := w.textContent(name + "  " + amount).rows
 	for i := range rows {
+		rows[i].kind = rowInfo
 		rows[i].key = fmt.Sprintf("%s/%d", key, i)
 	}
 	rows[0].key = key
@@ -88,64 +92,91 @@ func formatSecondsHuman(secs *big.Int) string {
 	}
 }
 
+func (w *workspace) leaderboardContent(page domain.PortalContent[domain.PortalLeaderboard], tab *string, embedded bool) content {
+	const cmd = "bupt api leaderboard"
+	d := page.Data
+	v := content{
+		fullWidth: true,
+		facts:     portalNotes(page.PortalObservation),
+	}
+	if !embedded {
+		tabs := []exampleChoice{{"models", "模型热度榜"}, {"users", "用户用量榜"}}
+		v.subTabs = &subTabBar{
+			items:    tabs,
+			active:   *tab,
+			onSelect: func(id string) { *tab = id },
+			right:    "←/→ 切换",
+		}
+	}
+	if d.Days > 0 {
+		v.facts = append(v.facts, fmt.Sprintf("统计周期：近 %d 天（低频参考榜）", d.Days))
+	}
+	if embedded {
+		modeLabel := "模型热度榜"
+		nextLabel := "切换到用户用量榜"
+		if *tab == "users" {
+			modeLabel = "用户用量榜"
+			nextLabel = "切换到模型热度榜"
+		}
+		v.rows = append(v.rows, link("board-mode", "榜单切换  "+modeLabel, nextLabel, "", func() {
+			if *tab == "models" {
+				*tab = "users"
+			} else {
+				*tab = "models"
+			}
+		}))
+	}
+	if *tab == "models" {
+		v.rows = append(v.rows, row{kind: rowInfo, metric: true, key: "heading", title: "名次  模型", detail: "调用量占比"})
+		for i, r := range d.Models {
+			v.rows = append(v.rows, row{
+				kind:   rowInfo,
+				metric: true,
+				key:    fmt.Sprintf("model/%d", i),
+				title:  fmt.Sprintf("%2d    %s", r.Rank, r.Model),
+				detail: percent(r.Share),
+			})
+		}
+		if len(d.Models) == 0 {
+			v.rows = append(v.rows, row{kind: rowInfo, key: "empty", title: "暂无模型排行。"})
+		}
+	} else {
+		mine := "暂无数据"
+		if m := d.Me; m != nil {
+			switch {
+			case m.Ranked:
+				mine = fmt.Sprintf("第 %d 名 · %s Token", m.Rank, countText(m.Tokens))
+			case m.Reason == "beyond_top_100":
+				mine = "前 100 名以外"
+			default:
+				mine = "本期未上榜"
+			}
+		}
+		v.rows = append(v.rows, w.staticMetric("me", "我的位置", mine)...)
+		if d.Me != nil && d.Me.Ranked {
+			if i := slices.IndexFunc(d.Users, func(r domain.UserRank) bool { return r.Rank == d.Me.Rank }); i >= 0 {
+				v.rows = append(v.rows, link("locate", "定位我的排名", "跳到你在榜单中的位置", "", func() { w.current().key = fmt.Sprintf("user/%d", i); w.current().filter = "" }))
+			}
+		}
+		if d.Unlocked {
+			v.rows = append(v.rows, navLink("preference", "我的榜单展示方式", "设置匿名、脱敏或实名展示", cmd+" display", w.leaderboardPreference))
+		}
+		v.rows = append(v.rows, row{kind: rowInfo, metric: true, key: "heading", title: "名次  用户", detail: "Token"})
+		for i, r := range d.Users {
+			v.rows = append(v.rows, w.metricRow(fmt.Sprintf("user/%d", i), fmt.Sprintf("%2d    %s", r.Rank, r.Label), countText(r.Tokens), cmd))
+		}
+		if len(d.Users) == 0 {
+			v.rows = append(v.rows, row{kind: rowInfo, key: "empty", title: "暂无用户排行。"})
+		}
+	}
+	return v
+}
+
 func (w *workspace) leaderboardPage() {
 	const cmd = "bupt api leaderboard"
 	tab := "models"
-	tabs := []exampleChoice{{"models", "模型热度榜"}, {"users", "用户用量榜"}}
 	p := queryPage(w, "使用排行榜", cmd, "portal.read", map[string]any{"section": "leaderboard", "cached": w.Cached}, false, func(page domain.PortalContent[domain.PortalLeaderboard]) content {
-		d := page.Data
-		v := content{
-			fullWidth: true,
-			subTabs: &subTabBar{
-				items:    tabs,
-				active:   tab,
-				onSelect: func(id string) { tab = id },
-				right:    "[ / ] 切换",
-			},
-			facts: portalNotes(page.PortalObservation),
-		}
-		width := w.metricWidth()
-		if d.Days > 0 {
-			v.facts = append(v.facts, fmt.Sprintf("统计周期：近 %d 天", d.Days))
-		}
-		if tab == "models" {
-			v.rows = append(v.rows, row{key: "heading", title: metricLine(width, "名次  模型", "调用量占比")})
-			for i, r := range d.Models {
-				v.rows = append(v.rows, w.metricRow(fmt.Sprintf("model/%d", i), fmt.Sprintf("%2d    %s", r.Rank, r.Model), percent(r.Share), cmd))
-			}
-			if len(d.Models) == 0 {
-				v.rows = append(v.rows, row{key: "empty", title: "暂无模型排行。"})
-			}
-		} else {
-			mine := "暂无数据"
-			if m := d.Me; m != nil {
-				switch {
-				case m.Ranked:
-					mine = fmt.Sprintf("第 %d 名 · %s Token", m.Rank, countText(m.Tokens))
-				case m.Reason == "beyond_top_100":
-					mine = "前 100 名以外"
-				default:
-					mine = "本期未上榜"
-				}
-			}
-			v.rows = append(v.rows, w.staticMetric("me", "我的位置", mine)...)
-			if d.Me != nil && d.Me.Ranked {
-				if i := slices.IndexFunc(d.Users, func(r domain.UserRank) bool { return r.Rank == d.Me.Rank }); i >= 0 {
-					v.rows = append(v.rows, link("locate", "定位我的排名", "", "", func() { w.current().key = fmt.Sprintf("user/%d", i); w.current().filter = "" }))
-				}
-			}
-			if d.Unlocked {
-				v.rows = append(v.rows, navLink("preference", "我的榜单展示方式", "", cmd+" display", w.leaderboardPreference))
-			}
-			v.rows = append(v.rows, row{key: "heading", title: metricLine(width, "名次  用户", "Token")})
-			for i, r := range d.Users {
-				v.rows = append(v.rows, w.metricRow(fmt.Sprintf("user/%d", i), fmt.Sprintf("%2d    %s", r.Rank, r.Label), countText(r.Tokens), cmd))
-			}
-			if len(d.Users) == 0 {
-				v.rows = append(v.rows, row{key: "empty", title: "暂无用户排行。"})
-			}
-		}
-		return v
+		return w.leaderboardContent(page, &tab, false)
 	})
 	p.stepSubView = func(int) {
 		if tab == "models" {
@@ -337,9 +368,10 @@ func (u *usageScreen) ledgerLoader() func(context.Context) (func() content, erro
 			} else if bill.Category == "unsettled" {
 				amount += "（未结算）"
 			}
-			r := navLink(fmt.Sprintf("bill/%d", i), strings.TrimSpace(date+"  "+name+"  "+amount), summary, "bupt compute usage", func() {
+			r := link(fmt.Sprintf("bill/%d", i), strings.TrimSpace(date+"  "+name), amount, "bupt compute usage", func() {
 				w.local(name, "bupt compute usage", func() content { return w.textContent(strings.Join(lines, "\n")) })
 			})
+			r.metric = true
 			r.aliases = name + " " + computeValue(m, "appId") + " " + summary
 			if dated {
 				details = append(details, r)
@@ -367,6 +399,7 @@ func (u *usageScreen) ledgerLoader() func(context.Context) (func() content, erro
 				}
 			}
 			v.rows = append(v.rows,
+				u.periodRow(),
 				link("category", "账单类型  "+which, "切换服务器费用、存储详单或账户流水", "", func() {
 					w.chooseExample("账单类型", opts, section, func(c exampleChoice) {
 						if u.section != c.id {
@@ -375,9 +408,8 @@ func (u *usageScreen) ledgerLoader() func(context.Context) (func() content, erro
 						}
 					})
 				}),
-				u.periodRow(),
 			)
-			v.facts = []string{fmt.Sprintf("%s 至 %s · %d 条%s · %s", start, end, len(ledger.Items), which, window.Timezone)}
+			v.facts = []string{fmt.Sprintf("%s 至 %s · %d 条%s（裸算力积分独立扣减）", start, end, len(ledger.Items), which)}
 			if ledger.Code != "" {
 				v.facts = append(v.facts, "账单范围或金额待核查  "+ledger.Code)
 			}
@@ -390,12 +422,15 @@ func (u *usageScreen) ledgerLoader() func(context.Context) (func() content, erro
 			if missing > 0 {
 				v.facts = append(v.facts, fmt.Sprintf("另有 %d 条缺少结算日期，单列展示。", missing))
 			}
+			if count > 0 && (complete || section == "billing") {
+				v.rows = append(v.rows, sectionHeader("bill-summary", "裸算力汇总"))
+			}
 			if count > 0 && complete {
 				sum := new(big.Rat)
 				for _, d := range orderedKeys(totals) {
 					sum.Add(sum, totals[d])
 				}
-				v.rows = append(v.rows, w.staticMetric("total", "本期计量", sum.FloatString(precision)+" 积分")...)
+				v.rows = append(v.rows, w.staticMetric("total", "本期计量（裸算力积分）", sum.FloatString(precision)+" 积分")...)
 			}
 			if count > 0 && section == "billing" {
 				elapsed := "账单未提供完整时长"
@@ -404,7 +439,7 @@ func (u *usageScreen) ledgerLoader() func(context.Context) (func() content, erro
 				}
 				v.rows = append(v.rows, w.staticMetric("runtime", "已结算运行时长", elapsed)...)
 			}
-			v.rows = append(v.rows, sectionHeader("bill-records", "账单明细（/ 筛选）"))
+			v.rows = append(v.rows, sectionHeader("bill-records", "账单明细（回车查详情 · / 筛选）"))
 			if len(details) == 0 {
 				v.rows = append(v.rows, info("本期没有账单记录", ""))
 			} else {
@@ -412,12 +447,14 @@ func (u *usageScreen) ledgerLoader() func(context.Context) (func() content, erro
 				lastPage := (len(details) - 1) / pageSize
 				u.billPage = min(max(0, u.billPage), lastPage)
 				page := u.billPage
-				v.rows = append(v.rows, info(fmt.Sprintf("第 %d / %d 页", page+1, lastPage+1), ""))
-				if page > 0 {
-					v.rows = append(v.rows, link("bill-prev", "上一页账单", "", "", func() { u.turnBillPage(page-1, "上一页账单") }))
-				}
-				if page < lastPage {
-					v.rows = append(v.rows, link("bill-next", "下一页账单", "", "", func() { u.turnBillPage(page+1, "下一页账单") }))
+				if lastPage > 0 {
+					v.rows = append(v.rows, info(fmt.Sprintf("第 %d / %d 页", page+1, lastPage+1), ""))
+					if page > 0 {
+						v.rows = append(v.rows, link("bill-prev", "上一页账单", "", "", func() { u.turnBillPage(page-1, "上一页账单") }))
+					}
+					if page < lastPage {
+						v.rows = append(v.rows, link("bill-next", "下一页账单", "", "", func() { u.turnBillPage(page+1, "下一页账单") }))
+					}
 				}
 				v.rows = append(v.rows, details[page*pageSize:min(len(details), (page+1)*pageSize)]...)
 			}
@@ -467,7 +504,7 @@ func (w *workspace) usageDayRows(u domain.PortalUsage) content {
 					text.WriteString("  " + pad + cell)
 				}
 			}
-			v.rows = append(v.rows, row{key: key, title: text.String()})
+			v.rows = append(v.rows, row{kind: rowInfo, key: key, title: text.String()})
 		} else if i > 0 {
 			for j, r := range w.textContent(line[0]).rows {
 				r.key = fmt.Sprintf("%s/date/%d", key, j)
@@ -504,7 +541,6 @@ func (w *workspace) usageModelRows(records []domain.ModelConsumption, cmd string
 	}
 
 	v := content{fullWidth: true, empty: "暂无按模型划分的用量。"}
-	width := w.metricWidth()
 	for i, m := range models {
 		share := "—"
 		if complete && total > 0 {
@@ -512,9 +548,10 @@ func (w *workspace) usageModelRows(records []domain.ModelConsumption, cmd string
 			share = percent(&p)
 		}
 		measure := countText(m.Value) + " Token · " + share
-		r := navLink(fmt.Sprintf("model/%d", i), metricLine(width, m.Name, measure), "", cmd, func() {
+		r := link(fmt.Sprintf("model/%d", i), m.Name, measure, cmd, func() {
 			w.textPage(m.Name, cmd, "模型  "+m.Name+"\nToken  "+countText(m.Value)+"\nToken 用量占比  "+share)
 		})
+		r.metric = true
 		r.aliases = m.Name
 		v.rows = append(v.rows, r)
 	}

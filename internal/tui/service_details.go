@@ -95,10 +95,30 @@ func (w *workspace) snapshotPage(instanceID, nodeID domain.ID, sid, name string)
 		if w.Cached || name == "" || !canChangeSnapshots(i, n) {
 			return v
 		}
-		for _, a := range []struct{ op, title string }{{"restore", "从快照恢复"}, {"delete", "删除快照"}} {
+		for _, a := range []struct {
+			op, title, prompt string
+			danger            bool
+		}{
+			{"restore", "从快照恢复", "输入快照名 " + name + " 确认恢复此快照（当前磁盘内容将被覆盖）", false},
+			{"delete", "删除快照", "输入快照名 " + name + " 确认永久删除此快照", true},
+		} {
 			args := []string{"compute", "snapshot", a.op, "--node", node, "--", id, sid}
-			v.rows = append(v.rows, link(a.op, a.title, name, cmdline(args...), func() {
-				w.review(change{title: a.title, method: "snapshot." + a.op, args: args, params: map[string]any{"target": id, "node": node, "snapshot_id": sid}, facts: []string{name + " · " + sid}, deleteName: name, task: true})
+			makeRow := link
+			if a.danger {
+				makeRow = dangerLink
+			}
+			v.rows = append(v.rows, makeRow(a.op, a.title, name, cmdline(args...), func() {
+				w.review(change{
+					title:           a.title,
+					method:          "snapshot." + a.op,
+					args:            args,
+					params:          map[string]any{"target": id, "node": node, "snapshot_id": sid},
+					facts:           []string{"快照 " + name + " · " + sid, "所属服务器 " + id + " · 节点 " + node},
+					deleteName:      name,
+					confirmPrompt:   a.prompt,
+					confirmMismatch: "快照名不匹配",
+					task:            true,
+				})
 			}))
 		}
 		return v

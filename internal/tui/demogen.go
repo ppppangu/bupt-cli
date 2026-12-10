@@ -300,16 +300,16 @@ func GenerateDemoFrames(dir string) error {
 	if e := j.frame("api-home"); e != nil {
 		return e
 	}
-	if e := j.click("model"); e != nil { // 模型与价格
+	if e := j.key(tcell.KeyRight, "guide-subtab"); e != nil { // 接入代码
 		return e
 	}
-	if e := j.frame("models"); e != nil {
+	if e := j.key(tcell.KeyRight, "models"); e != nil { // 模型与价格
 		return e
 	}
-	if e := j.key(tcell.KeyEscape, "back-to-api"); e != nil {
+	if e := j.key(tcell.KeyRight, "trial-launcher"); e != nil { // 对话调试
 		return e
 	}
-	if e := j.click("trial"); e != nil { // 对话与调试（直达流式聊天台）
+	if e := j.click("trial-chat"); e != nil { // 开始多轮流式对话
 		return e
 	}
 	if e := j.frame("chat-workbench"); e != nil {

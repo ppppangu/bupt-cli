@@ -50,6 +50,7 @@ type row struct {
 	kind                        rowKind
 	hotkey                      rune
 	prose                       bool
+	metric                      bool
 	aliases                     string
 	forward, recovery           bool
 	verb                        string
@@ -57,6 +58,7 @@ type row struct {
 	preview                     []string
 	key, title, detail, command string
 	open                        func()
+	toggle                      func()
 }
 
 func (r row) matches(query string) bool {
@@ -106,13 +108,15 @@ type page struct {
 	onLeave           func()
 	onFocus           func(string)
 	onReady           func()
+	onRefresh         func()
 	newKeyID          string
 	overlay           bool
 	quitConfirm       bool
 	palette           bool
 	dirty             func() bool
 	stepSubView       func(int)
-	setComputeSub     func(string)
+	setSubView        func(string)
+	onNew             func()
 	shortcuts         map[rune]string
 	acceptDraft       func(*trialForm)
 	bench             string
@@ -122,12 +126,14 @@ type page struct {
 	createStep        bool
 	priceDraft        *draft
 	nextKey           string
+	onSubmit          func()
 	editor            *trialEditor
 	agreementDocument bool
 	problemCode       string
 	loginMenu         bool
 	queryMethod       string
 	stale             bool
+	autoLoad          bool
 	expanded          map[string]bool
 	filterAnchor      string
 	filterStart       struct {
@@ -225,6 +231,9 @@ func runScreen(ctx context.Context, o Options, s tcell.Screen) error {
 	defer w.stopInputEvents()
 	if area, ok := navigation.Find(o.InitialArea); ok {
 		w.openArea(area)
+	}
+	if top := w.current(); top.build == nil && top.load != nil && !top.loading {
+		w.loadPage(top)
 	}
 	w.refreshStatus(true)
 	w.draw()
@@ -523,9 +532,13 @@ func (w *workspace) refresh() {
 	}
 	if p.priceDraft != nil {
 		w.loadDraftQuote(p.priceDraft)
-		if p.load == nil {
+		if p.load == nil && p.onRefresh == nil {
 			return
 		}
+	}
+	if p.onRefresh != nil {
+		p.onRefresh()
+		return
 	}
 	if p.load != nil {
 		if p.bench == "instance" {
@@ -685,11 +698,13 @@ func (w *workspace) showHelp() {
 	if p.title == "本页帮助" {
 		return
 	}
-	instructions := "1–5 切换顶层工作区，Ctrl+K 打开全局命令面板，[ / ] 切换页内子视图。\n↑↓ 或 j/k 选择，Enter 执行所选项，Tab / Shift+Tab 切换控件。\n→ 进入可浏览的页面或展开分组，← 或 Esc 返回上一级。\n/ 本页筛选，退格清除筛选，r 刷新，q 退出。"
+	instructions := "1–5 切换顶层板块（在子页再按当前数字回到首页），←/→ 或 Tab 切换第二层页签。\n↑↓ 或 j/k 在可操作项间移动，Enter 执行/确认，Esc 清筛选或返回上一级。\nCtrl+K 全局搜索，/ 本页筛选，r 刷新，q 退出。"
 	if p.overlay {
-		instructions = "↑↓ 或 j/k 选择，Enter 应用，Esc 取消。/ 筛选，Tab 或 Shift+Tab 切换控件。"
+		instructions = "↑↓ 或 j/k 选择，Enter 应用，Esc 取消。/ 筛选。"
 	}
-	if p.nextKey == "preview" {
+	if p.onSubmit != nil {
+		instructions += "\nSpace 勾选模型，Enter 提交并弹出确认。"
+	} else if p.nextKey == "preview" {
 		instructions += "\nF2 核对并进入下一步。"
 		if p.overlay {
 			instructions += " Space 切换勾选。"
@@ -697,7 +712,7 @@ func (w *workspace) showHelp() {
 	} else if p.nextKey != "" {
 		instructions += "\nF2 执行本页主操作。"
 	}
-	if p.shortcuts['n'] != "" {
+	if p.onNew != nil || p.shortcuts['n'] != "" {
 		instructions += "\nn 新建当前资源。"
 	}
 	if p.custom != nil {

@@ -277,9 +277,24 @@ func TestSubTabBarMouseClickAndDirectChatEntryAndHumanFormatters(t *testing.T) {
 		t.Fatalf("clicking compute billing sub-tab failed, cmd=%q", w.current().command)
 	}
 
-	// Tab 1: hotkey 'd' opens streaming chat workbench directly on first healthy chat model.
+	// Tab 1: sub-tab bar has 5 frequency-ordered views: API 密钥 | 接入代码 | 模型与价格 | 对话调试 | 排行榜.
 	w.switchTab(tabAPI)
-	navType(w, "d")
+	w.draw()
+	if len(w.subTabHits) != 5 {
+		t.Fatalf("expected 5 API sub-tabs, got %d", len(w.subTabHits))
+	}
+	apiSubLine := navLine(w, w.subTabY)
+	for _, want := range []string{"API 密钥", "接入代码", "模型与价格", "对话调试", "排行榜"} {
+		if !strings.Contains(apiSubLine, want) {
+			t.Fatalf("API sub-tab bar missing %q: %q", want, apiSubLine)
+		}
+	}
+	// Click "对话调试" sub-tab and launch streaming chat workbench on first healthy chat model.
+	trialHit := w.subTabHits[3]
+	w.mouse(tcell.NewEventMouse(trialHit.left+1, w.subTabY, tcell.Button1, 0))
+	w.mouse(tcell.NewEventMouse(trialHit.left+1, w.subTabY, tcell.ButtonNone, 0))
+	waitFor(t, w, func() bool { return !w.current().loading })
+	click(t, w, "trial-chat")
 	waitFor(t, w, func() bool { return !w.current().loading && w.current().custom != nil })
 	cw, ok := w.current().custom.(*chatWorkbench)
 	if !ok || w.current().title != "对话与调试" || cw.form.model.ID != "qwen-chat" {
@@ -307,5 +322,127 @@ func TestSubTabBarMouseClickAndDirectChatEntryAndHumanFormatters(t *testing.T) {
 	}
 	if got := formatSecondsHuman(big.NewInt(7320)); got != "2 小时 2 分" {
 		t.Errorf("formatSecondsHuman(7320) = %q", got)
+	}
+}
+
+func TestUXAuditFixesSubTabNavigationEscFilterReviewFocusSnapshotPromptAndNativeForms(t *testing.T) {
+	var fg TerminalAction
+	b := &fixtureBackend{reply: func(_ context.Context, method string, p map[string]any) (any, error) {
+		switch method {
+		case "resources.overview":
+			return domain.ResourceOverview{CatalogSource: "live", Pools: []domain.ResourcePool{{ID: "p1", Name: "GPU", Templates: []domain.TemplateSummary{{ID: "s1", Name: "A100"}}}}}, nil
+		case "spec.estimate":
+			return map[string]any{"points_per_day": "9.5"}, nil
+		case "snapshot.restore":
+			return map[string]any{"dry_run": true}, nil
+		case "compute.read":
+			if p["section"] == "capabilities" {
+				return map[string]any{"app": true, "hpc": false, "dataset": true}, nil
+			}
+			return map[string]any{"items": []any{}}, nil
+		case "portal.read":
+			return domain.PortalPage{Section: p["section"].(string)}, nil
+		default:
+			return domain.StatusReport{Source: "live"}, nil
+		}
+	}}
+	w := fixtureWorkspace(t, b)
+	w.Foreground = func(_ context.Context, a TerminalAction) error { fg = a; return nil }
+	w.report.Instances = []domain.Instance{{
+		ID: "101", Name: "gpu-dev", State: "stopped", Reserved: true,
+		Nodes: []domain.Node{{
+			ID: "7", Name: "n0", Type: "qemu", State: "stopped",
+			Snapshots: []map[string]any{{"eid": "snap-1", "name": "clean-env"}},
+			Storages:  []map[string]any{{"storageName": "cloud-disk", "mountPath": "/mnt/work"}},
+		}},
+	}}
+	w.report.Routes = []domain.Route{{InstanceID: "101", NodeID: "7", State: "ready"}}
+
+	// 1. Sub-page Esc clears filter BEFORE backing out.
+	w.switchTab(tabCompute)
+	click(t, w, "101")
+	detail := w.current()
+	navType(w, "/不存在的词")
+	navPress(w, tcell.KeyEnter)
+	if detail.filter == "" {
+		t.Fatal("filter not active on sub-page")
+	}
+	navPress(w, tcell.KeyEscape)
+	if w.current() != detail || detail.filter != "" {
+		t.Fatalf("Esc on filtered sub-page exited instead of clearing filter: page=%q filter=%q", w.current().title, detail.filter)
+	}
+
+	// 2. Snapshot restore asks for snapshot name (NOT "输入实例 ID ... 确认永久删除") and review page focuses button immediately!
+	click(t, w, "node/7")
+	click(t, w, "snapshots")
+	click(t, w, "snap-1")
+	click(t, w, "restore")
+	waitFor(t, w, func() bool { return !w.current().loading })
+	reviewPage := w.current()
+	reviewView := w.view(reviewPage)
+	if sel := reviewPage.selected(reviewView); sel == nil || sel.key != "back" {
+		t.Fatalf("review page should immediately focus an actionable row (no dead reading state), got %+v", sel)
+	}
+	click(t, w, "submit")
+	if w.input == nil || !strings.Contains(w.input.title, "快照名 clean-env") || strings.Contains(w.input.title, "永久删除") {
+		t.Fatalf("snapshot restore prompt misleading: %+v", w.input)
+	}
+	navPress(w, tcell.KeyEscape)
+
+	// 3. Pressing '2' while deep inside Tab 2 resets straight back to Tab 2 root!
+	navType(w, "2")
+	if len(w.pages) != 1 || w.current().title != "算力服务器" {
+		t.Fatalf("re-tapping active tab key did not reset to root: depth=%d title=%q", len(w.pages), w.current().title)
+	}
+
+	// 4. Pressing 'n' on Tab 2 "机型与报价" works (was silently broken!) and enables live hover quotes in picker!
+	w.current().setSubView("catalog")
+	navType(w, "n")
+	waitFor(t, w, func() bool { return !w.current().loading })
+	if w.current().title != "选择服务器机型" || w.current().onFocus == nil {
+		t.Fatalf("n on catalog failed or create picker lost live hover quoting: title=%q hasOnFocus=%v", w.current().title, w.current().onFocus != nil)
+	}
+	navType(w, "2")
+	w.current().setSubView("instances")
+
+	// 5. Native 2-step port forward on running single-node server.
+	w.report.Instances[0].State = "running"
+	w.report.Instances[0].Nodes[0].State = "running"
+	click(t, w, "101")
+	click(t, w, "forward")
+	if w.input == nil {
+		t.Fatal("port forward did not prompt directly for port")
+	}
+	navType(w, "8888")
+	navPress(w, tcell.KeyEnter)
+	if fg.Name != "forward" || len(fg.Args) != 2 || fg.Args[0] != "101" || fg.Args[1] != "8888" {
+		t.Fatalf("native 2-step port forward failed: %+v", fg)
+	}
+
+	// 6. Ctrl+K -> 服务器账单 switches Tab 4's root sub-view cleanly without pushing a duplicate 账单 page.
+	navPress(w, tcell.KeyCtrlK)
+	navType(w, "服务器账单")
+	navPress(w, tcell.KeyEnter)
+	if w.activeTab != tabUsage || len(w.pages) != 1 || w.current().command != "bupt compute usage" {
+		t.Fatalf("Ctrl+K 服务器账单 stacked duplicate page: tab=%d depth=%d cmd=%q", w.activeTab, len(w.pages), w.current().command)
+	}
+
+	// 7. Native readable Chinese "服务开放情况" (no CLI flag builder / raw JSON).
+	navType(w, "5")
+	click(t, w, "features")
+	waitFor(t, w, func() bool { return !w.current().loading })
+	fv := w.view(w.current())
+	var featText strings.Builder
+	for _, r := range fv.rows {
+		featText.WriteString(r.title + " " + r.detail + "\n")
+	}
+	if !strings.Contains(featText.String(), "✓ 已开放") || !strings.Contains(featText.String(), "— 未开放") {
+		t.Fatalf("features page did not render readable Chinese status: %s", featText.String())
+	}
+
+	// 8. Shell command splitter for 1-line job form.
+	parts, err := splitShellCommand(`python train.py --name "my run" --lr=1e-4`)
+	if err != nil || len(parts) != 5 || parts[3] != "my run" {
+		t.Fatalf("splitShellCommand failed: %v %v", parts, err)
 	}
 }

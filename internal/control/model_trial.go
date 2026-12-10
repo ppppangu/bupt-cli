@@ -85,8 +85,8 @@ func (c *Controller) HandleModelStream(ctx context.Context, request domain.RPCRe
 		result, err = streamer.StreamModelTrial(ctx, call.base, call.request, call.secret, emitDelta)
 	} else {
 		result, err = call.gateway.RunModelTrial(ctx, call.base, call.request, call.secret)
-		if err == nil && result.Answer != "" {
-			_ = emitDelta(domain.TrialDelta{Text: result.Answer, Finish: result.Finish})
+		if err == nil && (result.Answer != "" || result.Reasoning != "") {
+			_ = emitDelta(domain.TrialDelta{Text: result.Answer, Reasoning: result.Reasoning, Finish: result.Finish})
 		}
 	}
 	if definiteModelResult(err) {

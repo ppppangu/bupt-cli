@@ -270,7 +270,7 @@ func TestAccountLineUsesTwoStatesAndResponsiveOptionalFields(t *testing.T) {
 	s := positiveFrame("test")
 	prefs := tuiprefs.Defaults()
 	wide := accountLine(s, prefs, 120)
-	for _, want := range []string{"WebVPN 已登录", "算力平台 已登录", "余额 124.5 点", "运行 2 台"} {
+	for _, want := range []string{"WebVPN 已登录", "算力平台 已登录", "余额 124.5 积分", "运行 2 台"} {
 		if !strings.Contains(wide, want) {
 			t.Fatal(wide)
 		}

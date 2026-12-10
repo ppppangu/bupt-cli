@@ -130,10 +130,14 @@ func TestChatWorkbenchStreamingMultiTurnCodeExportAndFormatting(t *testing.T) {
 	}
 	w.back()
 
-	// 'c' clears conversation history cleanly.
+	// 'c' asks confirmation before wiping multi-turn conversation history.
 	navType(w, "c")
+	if len(cw.turns) == 0 || !w.current().overlay {
+		t.Fatal("c should ask confirmation before wiping non-empty chat turns")
+	}
+	click(t, w, "clear")
 	if len(cw.turns) != 0 {
-		t.Fatal("c did not clear chat turns")
+		t.Fatal("confirming c did not clear chat turns")
 	}
 
 	// Narrow screen renders without panic.
@@ -168,5 +172,73 @@ func TestChatWorkbenchUnknownAckDoesNotRelockAfterDefiniteError(t *testing.T) {
 	cw.turns = append(cw.turns, chatTurn{user: "u3", unknown: true, errMsg: "timeout 2", reference: "ref-3"})
 	if unk := cw.pendingUnknown(); unk == nil || unk.reference != "ref-3" {
 		t.Fatalf("new unknown turn should block, got %+v", unk)
+	}
+}
+
+func TestChatWorkbenchDisplaysReasoningAndLengthLimitFallback(t *testing.T) {
+	model := domain.PortalModel{ID: "deepseek-r1", Name: "DeepSeek-R1", Kind: "chat"}
+	tmpl, _ := domain.TrialFor(model)
+	if tmpl.Sample.MaxTokens < 1024 {
+		t.Fatalf("default chat max_tokens should support reasoning models, got %d", tmpl.Sample.MaxTokens)
+	}
+	base := &fixtureBackend{reply: func(_ context.Context, method string, p map[string]any) (any, error) {
+		switch p["section"] {
+		case "key":
+			return domain.PortalPage{Section: "key", Keys: []domain.PortalKey{{ID: "k-r1", Name: "推理密钥", Status: "active", Stored: true, Models: []string{model.ID}}}}, nil
+		case "model":
+			return domain.PortalPage{Section: "model", Models: []domain.PortalModel{model}}, nil
+		}
+		return domain.PortalPage{}, nil
+	}}
+	turn := 0
+	sb := &streamingTrialBackend{
+		fixtureBackend: base,
+		stream: func(ctx context.Context, method string, p map[string]any, out io.Writer) (map[string]any, error) {
+			turn++
+			if turn == 1 {
+				_, _ = out.Write(append(domain.Result(domain.TrialDelta{Reasoning: "先思考步骤。"}), '\n'))
+				_, _ = out.Write(append(domain.Result(domain.TrialDelta{Text: "最终答案是 42。"}), '\n'))
+				return map[string]any{"result": domain.TrialResult{
+					Model: model.ID, Kind: "chat", Reasoning: "先思考步骤。", Answer: "最终答案是 42。", Finish: "stop", ElapsedMS: 200,
+				}}, nil
+			}
+			// Turn 2: model spends entire token cap inside reasoning_content and returns empty answer.
+			_, _ = out.Write(append(domain.Result(domain.TrialDelta{Reasoning: "仍在推导中"}), '\n'))
+			return map[string]any{"result": domain.TrialResult{
+				Model: model.ID, Kind: "chat", Reasoning: "仍在推导中", Answer: "", Finish: "length", ElapsedMS: 300,
+			}}, nil
+		},
+	}
+	w := fixtureWorkspace(t, base)
+	w.Backend = sb
+	w.modelPlayground(model, tmpl, model)
+	p := w.current()
+	waitFor(t, w, func() bool { return !p.loading })
+
+	navType(w, "生命的意义？")
+	navPress(w, tcell.KeyEnter)
+	waitFor(t, w, func() bool { return !p.submitting })
+	w.screen.(tcell.SimulationScreen).SetSize(100, 26)
+	w.draw()
+	var s1 strings.Builder
+	for y := 0; y < 26; y++ {
+		s1.WriteString(navLine(w, y))
+		s1.WriteByte('\n')
+	}
+	if !strings.Contains(s1.String(), "思考 › 先思考步骤。") || !strings.Contains(s1.String(), "模型 › 最终答案是 42。") {
+		t.Fatalf("reasoning + answer not displayed:\n%s", s1.String())
+	}
+
+	navType(w, "证明费马大定理")
+	navPress(w, tcell.KeyEnter)
+	waitFor(t, w, func() bool { return !p.submitting })
+	w.draw()
+	var s2 strings.Builder
+	for y := 0; y < 26; y++ {
+		s2.WriteString(navLine(w, y))
+		s2.WriteByte('\n')
+	}
+	if !strings.Contains(s2.String(), "思考 › 仍在推导中") || !strings.Contains(s2.String(), "已达输出上限") {
+		t.Fatalf("length-capped reasoning reply vanished:\n%s", s2.String())
 	}
 }

@@ -2,8 +2,9 @@ package tui
 
 import (
 	"bupt.local/cli/internal/domain"
+	"context"
+	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -12,6 +13,7 @@ type draft struct {
 	restore                 bool
 	pool                    string
 	catalog                 map[string]any
+	capacity                []domain.Capacity
 	quote                   *instanceQuote
 	instance                *domain.Instance
 	spec                    domain.Spec
@@ -116,11 +118,23 @@ func (w *workspace) startAllocation(r domain.Run, n domain.Node) {
 	w.review(change{title: "启动并准备 SSH", method: "instance.start", args: append(args, "--", id), params: params, facts: facts})
 }
 func (w *workspace) createForm(s domain.Spec, preset *domain.Preset) {
+	w.createFormWithResources(s, nil, preset)
+}
+
+func (w *workspace) createFormWithResources(s domain.Spec, initial map[string]string, presets ...*domain.Preset) {
+	var preset *domain.Preset
+	if len(presets) > 0 {
+		preset = presets[0]
+	}
 	policy := w.Config.Policy
 	if preset != nil {
 		policy = preset.Policy
 	}
-	d := &draft{spec: s, preset: preset, policy: policy, limit: policy.MaxRuntime, resources: map[string]string{}}
+	res := map[string]string{}
+	if len(initial) > 0 {
+		maps.Copy(res, initial)
+	}
+	d := &draft{spec: s, preset: preset, policy: policy, limit: policy.MaxRuntime, resources: res, capacity: w.report.Capacity}
 	d.initDefaults()
 	w.restoreCreateDraft(d)
 	w.resourceForm("新建服务器", d)
@@ -128,9 +142,15 @@ func (w *workspace) createForm(s domain.Spec, preset *domain.Preset) {
 
 // A chosen template opens directly on the editable application. Refreshing
 // its school metadata leaves the user's name, time limit and overrides intact.
-func (w *workspace) createFromTemplate(t domain.TemplateSummary, pool string) {
+func (w *workspace) createFromTemplate(t domain.TemplateSummary, pool string, caps ...[]domain.Capacity) {
 	policy := w.Config.Policy
-	d := &draft{spec: domain.Spec{ID: t.ID}, policy: policy, limit: policy.MaxRuntime, pool: pool, catalog: t.Resources, resources: map[string]string{}}
+	var capacity []domain.Capacity
+	if len(caps) > 0 && len(caps[0]) > 0 {
+		capacity = caps[0]
+	} else {
+		capacity = w.report.Capacity
+	}
+	d := &draft{spec: domain.Spec{ID: t.ID}, policy: policy, limit: policy.MaxRuntime, pool: pool, catalog: t.Resources, capacity: capacity, resources: map[string]string{}}
 	d.initDefaults()
 	w.restoreCreateDraft(d)
 	p := queryPage(w, "新建服务器", cmdline("compute", "catalog", "show", string(t.ID)), "spec.show", map[string]any{"target": t.ID}, true, func(spec domain.Spec) content {
@@ -158,6 +178,21 @@ func (w *workspace) resourceForm(title string, d *draft) {
 		dirty:      d.isDirty,
 		build:      func() content { return w.resourceFields(title, d) },
 	}
+	if !w.Cached && d.instance == nil && d.preset == nil && d.spec.ID != "" {
+		specID := d.spec.ID
+		p.queryMethod = "spec.show"
+		p.needsSchool = true
+		p.load = func(ctx context.Context) (func() content, error) {
+			var spec domain.Spec
+			if err := w.Backend.Call(ctx, "spec.show", map[string]any{"target": specID}, &spec); err != nil {
+				return nil, err
+			}
+			if spec.ID != "" && spec.ID == specID {
+				d.spec = spec
+			}
+			return func() content { return w.resourceFields(title, d) }, nil
+		}
+	}
 	w.push(p)
 	w.attachDraftQuote(p, d)
 }
@@ -168,10 +203,10 @@ func (w *workspace) resourceFields(title string, d *draft) content {
 	if slot := d.slot(); slot != "" {
 		op.afterSubmit = func() { w.clearDraft(slot) }
 	}
-	limitLabel, until := "运行上限", "必填，例如 30m 或 2h"
+	limitLabel, until := "运行上限", "必选，回车选择常用时长或自定义"
 	previewTitle, previewDetail := "核对"+title, "查看截止时间、资源和到期处理"
 	if d.restore {
-		limitLabel, until = "分配与运行总时长", "从提交分配开始算，例如 30m"
+		limitLabel, until = "分配与运行总时长", "回车选择时长（从提交分配开始算）"
 		previewTitle, previewDetail = "核对价格与时限", "查看学校日价和到期处理"
 	}
 	if !d.policy.Until.IsZero() {
@@ -181,23 +216,84 @@ func (w *workspace) resourceFields(title string, d *draft) content {
 	if d.quote != nil {
 		v.facts = append([]string{d.quote.label()}, v.facts...)
 	}
+	caps := w.effectiveCapacity(d)
+	quotaLine, instanceFull, instTxt := computeQuotaSummary(caps)
+	if d.instance == nil && quotaLine != "" {
+		v.facts = append(v.facts, quotaLine)
+	}
+	if d.instance == nil && d.group == "" && instanceFull {
+		v.facts = append(v.facts, "⚠ 实例配额已满（"+instTxt+"）：回收站中已停机的服务器也占名额，创建前需永久删除旧服务器或申请提额。")
+	}
+	schema := parseSpecSchema(d.spec)
 	v.rows = append(v.rows, sectionHeader("basic", "基本配置"))
 	if !d.restore {
 		v.rows = append(v.rows, w.field("name", "服务器名称", &d.name, "必填，给这台服务器起名"))
 	}
-	v.rows = append(v.rows, w.field("limit", limitLabel, &d.limit, until, func() { w.saveCreateDraft(d) }))
-	cleanupRow := link("cleanup", "到期自动处理", domain.CleanupSummary(d.policy.Cleanup), "", func() {
-		d.policy.Cleanup = nextCleanupMode(d.policy.Cleanup)
-		w.saveCreateDraft(d)
+	if d.instance == nil && d.preset == nil && schema.HasGroups && !schema.MultiGroup {
+		if len(schema.Bundles) > 0 {
+			cur, ok := schema.selectedBundle(d.resources)
+			detail := "回车选择规格档位"
+			if ok {
+				detail = cur.Label
+				if cur.IsDefault {
+					detail += "（模板默认）"
+				}
+				if d.group == "" {
+					if warn := quotaExceedWarning(caps, cur.Values); warn != "" {
+						detail += " · " + warn
+					}
+				}
+			}
+			bundleRow := link("spec-bundle", "规格档位", detail, "", func() { w.pickSpecBundle(d, schema) })
+			bundleRow.verb = "选择档位"
+			v.rows = append(v.rows, bundleRow)
+		}
+		for _, ch := range schema.Choices {
+			field := ch
+			val := d.resources[field.FlagKey]
+			if val == "" {
+				val = field.Default
+			}
+			detail := formatConstraintValue(field.Type, val)
+			if d.resources[field.FlagKey] == "" {
+				detail += "（模板默认）"
+			}
+			if d.group == "" {
+				if warn := quotaExceedWarning(caps, map[string]string{field.FlagKey: val}); warn != "" {
+					detail += " · " + warn
+				}
+			}
+			chRow := link("spec-choice/"+field.FlagKey, field.Label, detail, "", func() { w.pickSpecChoiceField(d, field) })
+			chRow.verb = "选择"
+			v.rows = append(v.rows, chRow)
+		}
+	}
+	limitDetail := d.limit
+	if limitDetail == "" {
+		limitDetail = until
+	}
+	limitRow := link("limit", limitLabel, limitDetail, "", func() {
+		w.pickRuntimeDuration(limitLabel, d.limit, func(val string) {
+			d.limit = val
+			w.saveCreateDraft(d)
+		})
 	})
-	cleanupRow.verb = "切换策略"
+	limitRow.verb = "选择时长"
+	v.rows = append(v.rows, limitRow)
+	cleanupRow := link("cleanup", "到期自动处理", domain.CleanupSummary(d.policy.Cleanup), "", func() {
+		w.pickCleanupMode(d.policy.Cleanup, func(val string) {
+			d.policy.Cleanup = val
+			w.saveCreateDraft(d)
+		})
+	})
+	cleanupRow.verb = "选择策略"
 	v.rows = append(v.rows, cleanupRow)
 	needsProject := d.needsProject()
-	if needsProject {
+	if needsProject || (d.instance == nil && d.preset == nil && schema.HasGroups && !schema.MultiGroup) {
 		v.rows = append(v.rows, w.projectField(d))
 	}
-	if d.instance == nil && d.preset == nil {
-		v.rows = append(v.rows, navLink("options", "调整资源和项目", "GPU、CPU、内存、磁盘和项目归属", "", func() { w.draftOptions(d) }))
+	if d.instance == nil && d.preset == nil && (!schema.HasGroups || schema.MultiGroup) {
+		v.rows = append(v.rows, navLink("options", "调整资源和项目", "按学校模板选择资源配置和项目归属", "", func() { w.draftOptions(d) }))
 	}
 	preview := primaryLink("preview", previewTitle, previewDetail, cmdline(op.args...), func() {
 		target := ""
@@ -206,11 +302,11 @@ func (w *workspace) resourceFields(title string, d *draft) content {
 			w.notice = "请先填写服务器名称"
 		} else if d.limit == "" && d.policy.Until.IsZero() {
 			target = "limit"
-			w.notice = "请先填写" + limitLabel + "，例如 30m"
+			w.notice = "请先选择" + limitLabel
 		} else if d.limit != "" {
 			if n, err := time.ParseDuration(d.limit); err != nil || n <= 0 {
 				target = "limit"
-				w.notice = "请输入大于零的运行时长，例如 30m"
+				w.notice = "请输入大于零的运行时长，例如 30m 或 2h"
 			}
 		}
 		if target == "" && needsProject && (d.group == "" || d.group == "0") {
@@ -225,6 +321,13 @@ func (w *workspace) resourceFields(title string, d *draft) content {
 	})
 	preview.verb = "核对"
 	v.rows = append(v.rows, sectionHeader("submit", "下一步"), preview)
+	if d.instance == nil && d.group == "" && instanceFull && !w.Cached {
+		v.rows = append(v.rows,
+			sectionHeader("quota-help", "配额已满快捷处理"),
+			navLink("quota-req", "申请提高实例配额…", "当前实例 "+instTxt+"，可向学校提交提额申请", "bupt compute quota request", w.quotaRequests),
+			navLink("quota-show", "查看我的算力配额", "核对当前各项资源已用与上限", "bupt compute quota", w.quotas),
+		)
+	}
 
 	var advanced []row
 	if d.instance == nil {
@@ -271,45 +374,66 @@ func (w *workspace) resourceFields(title string, d *draft) content {
 func (w *workspace) draftOptions(d *draft) {
 	w.picker("调整资源和项目", func() content {
 		v := content{facts: d.resourceFacts()}
-		for _, field := range []struct{ key, label string }{{"gpu", "GPU（卡或模板规格）"}, {"cpu", "CPU（核）"}, {"memory", "内存（MiB 或 GiB）"}, {"disk", "磁盘（MiB 或 GiB）"}} {
-			current := d.resources[field.key]
-			detail := current
-			if detail == "" {
-				detail = "沿用模板"
-			}
-			r := link(field.key, field.label, detail, "", func() {
-				set := func(s string) error {
-					if value := strings.TrimSpace(s); value != "" {
-						d.resources[field.key] = value
-					} else {
-						delete(d.resources, field.key)
+		schema := parseSpecSchema(d.spec)
+		if schema.HasGroups && !schema.MultiGroup {
+			caps := w.effectiveCapacity(d)
+			if len(schema.Bundles) > 0 {
+				cur, ok := schema.selectedBundle(d.resources)
+				detail := "回车选择规格档位"
+				if ok {
+					detail = cur.Label
+					if cur.IsDefault {
+						detail += "（模板默认）"
 					}
-					w.loadDraftQuote(d)
-					return nil
-				}
-				groups := constraintGroups(d.spec.Options["resourceConstraints"])
-				if len(groups) == 1 {
-					typ := map[string]string{"cpu": "CPU", "gpu": "GPU", "memory": "Memory", "disk": "AccelDisk"}[field.key]
-					for _, group := range groups {
-						for _, c := range group.Constraints {
-							if c.Type == typ && c.Options != "" {
-								choices := []exampleChoice{{"", "模板默认 · " + c.Value}}
-								for _, o := range strings.Split(c.Options, ",") {
-									o = strings.TrimSpace(o)
-									if o != "" {
-										choices = append(choices, exampleChoice{o, o})
-									}
-								}
-								w.chooseExample(field.label, choices, current, func(o exampleChoice) { set(o.id) })
-								return
-							}
+					if d.group == "" {
+						if warn := quotaExceedWarning(caps, cur.Values); warn != "" {
+							detail += " · " + warn
 						}
 					}
 				}
-				w.edit(field.label, current, set)
-			})
-			r.verb = "设置"
-			v.rows = append(v.rows, r)
+				r := link("spec-bundle", "规格档位", detail, "", func() { w.pickSpecBundle(d, schema) })
+				r.verb = "选择"
+				v.rows = append(v.rows, r)
+			}
+			for _, ch := range schema.Choices {
+				field := ch
+				val := d.resources[field.FlagKey]
+				if val == "" {
+					val = field.Default
+				}
+				detail := formatConstraintValue(field.Type, val)
+				if d.resources[field.FlagKey] == "" {
+					detail += "（模板默认）"
+				}
+				r := link(field.FlagKey, field.Label, detail, "", func() { w.pickSpecChoiceField(d, field) })
+				r.verb = "选择"
+				v.rows = append(v.rows, r)
+			}
+			for _, fx := range schema.Fixed {
+				v.rows = append(v.rows, info(fx.Label, fx.Value+"（模板固定）"))
+			}
+		} else {
+			for _, field := range []struct{ key, label string }{{"gpu", "GPU（卡或模板规格）"}, {"cpu", "CPU（核）"}, {"memory", "内存（MiB 或 GiB）"}, {"disk", "磁盘（MiB 或 GiB）"}} {
+				f := field
+				current := d.resources[f.key]
+				detail := current
+				if detail == "" {
+					detail = "沿用模板"
+				}
+				r := link(f.key, f.label, detail, "", func() {
+					w.edit(f.label, current, func(s string) error {
+						if val := strings.TrimSpace(s); val != "" {
+							d.resources[f.key] = val
+						} else {
+							delete(d.resources, f.key)
+						}
+						w.loadDraftQuote(d)
+						return nil
+					})
+				})
+				r.verb = "设置"
+				v.rows = append(v.rows, r)
+			}
 		}
 		if !d.needsProject() {
 			v.rows = append(v.rows, w.projectField(d))
@@ -388,26 +512,24 @@ func (d *draft) resourceFacts() []string {
 	}
 	facts = append(facts, "镜像  "+image)
 	var selected []string
-	for _, k := range orderedKeys(d.resources) {
+	for _, k := range []string{"gpu", "cpu", "memory", "disk"} {
+		val := d.resources[k]
+		if val == "" {
+			continue
+		}
 		switch k {
 		case "gpu":
-			selected = append(selected, gpuConstraint(d.resources[k]))
+			selected = append(selected, formatGPUOption(val))
 		case "cpu":
-			selected = append(selected, d.resources[k]+" 核")
-		case "memory", "disk":
-			name := "内存"
-			if k == "disk" {
-				name = "磁盘"
-			}
-			memory := d.resources[k]
-			if _, err := strconv.ParseUint(memory, 10, 64); err == nil {
-				memory += " MiB"
-			}
-			selected = append(selected, memory+" "+name)
+			selected = append(selected, formatConstraintValue("CPU", val)+" CPU")
+		case "memory":
+			selected = append(selected, formatMiBValue(val)+" 内存")
+		case "disk":
+			selected = append(selected, formatMiBValue(val)+" 加速磁盘")
 		}
 	}
 	if len(selected) > 0 {
-		facts = append(facts, "本次指定  "+strings.Join(selected, " · "))
+		facts = append(facts, "已选规格  "+strings.Join(selected, " · "))
 	}
 	return facts
 }
@@ -511,6 +633,15 @@ func (d *draft) change(title string) change {
 
 func templateImages(options map[string]any) []string {
 	var images []string
+	if summary := object(options["resourceSummary"]); summary != nil {
+		if osList, ok := summary["osList"].([]any); ok {
+			for _, item := range osList {
+				if name, ok := item.(string); ok && name != "" && !slices.Contains(images, name) {
+					images = append(images, name)
+				}
+			}
+		}
+	}
 	var visit func(any)
 	visit = func(node any) {
 		switch v := node.(type) {

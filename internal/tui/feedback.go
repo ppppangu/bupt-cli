@@ -8,20 +8,12 @@ import (
 )
 
 func (w *workspace) feedbackTopics() {
-	w.local("反馈问题", "bupt feedback", func() content {
-		v := content{}
-		for _, category := range feedback.Categories() {
-			v.rows = append(v.rows, navLink(category.ID, category.Label, "", "", func() {
-				w.feedbackDraft(category, feedback.Incident{})
-			}))
-		}
-		return v
-	})
+	w.feedbackPage(feedback.Incident{})
 }
 
 func (w *workspace) feedbackAction(issue feedback.Incident) row {
-	r := navLink("feedback-error", "反馈此问题", "预览带当前错误和回执的邮件", "bupt feedback --template", func() {
-		w.feedbackDraft(issue.Category(), issue)
+	r := navLink("feedback-error", "反馈此问题", "一键复制带错误码与脱敏诊断的反馈模板", "bupt feedback --template", func() {
+		w.feedbackPage(issue)
 	})
 	r.recovery = true
 	return r
@@ -33,49 +25,76 @@ func (w *workspace) copyFeedback(text, message string) {
 }
 
 func (w *workspace) authorContact() {
-	w.local("联系作者", "bupt feedback", func() content {
-		return content{
-			facts: []string{"作者邮箱  " + feedback.Email, feedback.SchoolSupport},
+	w.feedbackPage(feedback.Incident{})
+}
+
+// feedbackPage collapses category selection, diagnostics attachment, and author
+// email into one screen: open once, press Enter to copy a ready-to-send report.
+func (w *workspace) feedbackPage(issue feedback.Incident) {
+	categories := feedback.Categories()
+	category := categories[0]
+	if issue.Code != "" {
+		category = issue.Category()
+	}
+	draft := feedback.Draft{Category: category, Incident: issue, Version: w.Version}
+	render := func() content {
+		draft.Category = category
+		body := draft.Text()
+		opts := make([]exampleChoice, 0, len(categories))
+		for _, c := range categories {
+			opts = append(opts, exampleChoice{c.ID, c.Label})
+		}
+		copyLabel := "复制反馈模板"
+		copyDetail := "粘贴到邮件补充现象后发送（含脱敏环境信息）"
+		if draft.Report != nil {
+			copyLabel = "复制反馈模板（含脱敏诊断）"
+		}
+		v := content{
+			facts: []string{
+				"作者邮箱  " + feedback.Email + " · " + feedback.SchoolSupport,
+				"模板仅含允许字段，不含密码、完整 API Key 或私钥。",
+			},
 			rows: []row{
+				primaryLink("copy-mail", copyLabel, copyDetail, "", func() {
+					w.copyFeedback(body, "已向终端请求复制反馈模板，粘贴到邮件发送即可。")
+				}),
 				link("copy-email", "复制作者邮箱", feedback.Email, "", func() {
 					w.copyFeedback(feedback.Email, "已向终端请求复制作者邮箱")
 				}),
-				navLink("new-feedback", "生成反馈邮件", "", "bupt feedback --template", w.feedbackTopics),
+				link("category", "问题类型  "+category.Label, "按需切换邮件分类", "", func() {
+					w.chooseExample("选择问题类型", opts, category.ID, func(c exampleChoice) {
+						if found, ok := feedback.FindCategory(c.id); ok {
+							category = found
+						}
+					})
+				}),
+				sectionHeader("feedback-preview", "邮件预览"),
 			},
 		}
-	})
-}
-
-func (w *workspace) feedbackDraft(category feedback.Category, issue feedback.Incident) {
-	draft := feedback.Draft{Category: category, Incident: issue, Version: w.Version}
-	w.local("反馈邮件预览", "bupt feedback --template", func() content {
-		body := draft.Text()
-		v := w.textContent(body + "\n" + feedback.Review)
-		actions := []row{
-			link("copy-mail", "复制邮件内容", "粘贴到邮件客户端，补充问题描述后发送", "", func() {
-				w.copyFeedback(body, "已向终端请求复制邮件内容，请粘贴到邮件客户端发送。")
-			}),
-			link("copy-email", "复制作者邮箱", feedback.Email, "", func() {
-				w.copyFeedback(feedback.Email, "已向终端请求复制作者邮箱")
-			}),
-		}
-		attachment := navLink("diagnostics", "附加脱敏诊断", "先查看报告，再决定是否附加", "bupt doctor --report", func() {
-			w.diagnosticPage(nil, func(r feedback.Report) {
-				draft.Report = &r
-				w.back()
-				w.notice = "已附加脱敏诊断"
-			})
-		})
-		if draft.Report != nil {
-			attachment = link("diagnostics", "移除诊断附件", "", "", func() {
-				draft.Report = nil
-				w.notice = "已移除诊断附件"
-			})
-		}
-		actions = append(actions, attachment, navLink("back", "返回修改", "回到原页面", "", w.back))
-		v.rows = append(actions, v.rows...)
+		preview := w.textContent(strings.TrimSpace(body))
+		v.rows = append(v.rows, preview.rows...)
 		return v
-	})
+	}
+	p := &page{
+		title:          "反馈问题",
+		command:        "bupt feedback --template",
+		build:          render,
+		readNavigation: render,
+	}
+	backend, version := w.Backend, w.Version
+	p.load = func(ctx context.Context) (func() content, error) {
+		var check func(context.Context) error
+		if backend != nil {
+			check = func(ctx context.Context) error { return feedback.CheckController(ctx, backend.Call) }
+		}
+		r := feedback.Collect(ctx, version, nil, check)
+		return func() content {
+			draft.Report = &r
+			return render()
+		}, nil
+	}
+	w.push(p)
+	w.loadPage(p)
 }
 
 func (w *workspace) pageIncident(p *page, v content) feedback.Incident {

@@ -171,16 +171,26 @@ func (c *Client) StreamModelTrial(ctx context.Context, base string, trial domain
 	}
 	defer resp.Body.Close()
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
-	if !strings.Contains(ct, "text/event-stream") {
-		res, err := readJSONTrialResponse(trial, resp.Body, secret, gatewayID, start)
-		if err == nil && onDelta != nil && res.Answer != "" {
-			if cbErr := onDelta(domain.TrialDelta{Text: res.Answer, Finish: res.Finish}); cbErr != nil {
+	reader := bufio.NewReaderSize(resp.Body, 16*1024)
+	isSSE := strings.Contains(ct, "text/event-stream")
+	if !isSSE {
+		if peek, _ := reader.Peek(64); len(peek) > 0 {
+			trimmed := bytes.TrimSpace(peek)
+			if bytes.HasPrefix(trimmed, []byte("data:")) || bytes.HasPrefix(trimmed, []byte("event:")) || bytes.HasPrefix(trimmed, []byte(":")) {
+				isSSE = true
+			}
+		}
+	}
+	if !isSSE {
+		res, err := readJSONTrialResponse(trial, reader, secret, gatewayID, start)
+		if err == nil && onDelta != nil && (res.Answer != "" || res.Reasoning != "") {
+			if cbErr := onDelta(domain.TrialDelta{Text: res.Answer, Reasoning: res.Reasoning, Finish: res.Finish}); cbErr != nil {
 				return res, cbErr
 			}
 		}
 		return res, err
 	}
-	return readSSETrialResponse(trial, resp.Body, secret, gatewayID, start, onDelta)
+	return readSSETrialResponse(trial, reader, secret, gatewayID, start, onDelta)
 }
 
 func readJSONTrialResponse(trial domain.TrialRequest, body io.Reader, secret, gatewayID string, start time.Time) (domain.TrialResult, error) {
@@ -213,11 +223,21 @@ func readSSETrialResponse(trial domain.TrialRequest, body io.Reader, secret, gat
 	}
 	const limit = 4 << 20
 	res := domain.TrialResult{Kind: trial.Kind, Model: trial.Model, RequestID: gatewayID}
-	reader := bufio.NewReaderSize(body, 16*1024)
-	var answer strings.Builder
+	reader, ok := body.(*bufio.Reader)
+	if !ok {
+		reader = bufio.NewReaderSize(body, 16*1024)
+	}
+	var answer, reasoning strings.Builder
 	var totalBytes int
 	var secretBytes = []byte(secret)
 	sawChunk := false
+
+	type choicePayload struct {
+		Content          json.RawMessage `json:"content"`
+		ReasoningContent json.RawMessage `json:"reasoning_content"`
+		Reasoning        json.RawMessage `json:"reasoning"`
+		Refusal          string          `json:"refusal"`
+	}
 
 	for {
 		line, err := reader.ReadBytes('\n')
@@ -241,11 +261,9 @@ func readSSETrialResponse(trial domain.TrialRequest, body io.Reader, secret, gat
 					Error      json.RawMessage    `json:"error"`
 					Usage      *domain.TrialUsage `json:"usage"`
 					Choices    []struct {
-						Finish string `json:"finish_reason"`
-						Delta  *struct {
-							Content json.RawMessage `json:"content"`
-							Refusal string          `json:"refusal"`
-						} `json:"delta"`
+						Finish  string         `json:"finish_reason"`
+						Delta   *choicePayload `json:"delta"`
+						Message *choicePayload `json:"message"`
 					} `json:"choices"`
 				}
 				if json.Unmarshal([]byte(payload), &doc) != nil || len(doc.Error) > 0 && string(doc.Error) != "null" {
@@ -266,19 +284,32 @@ func readSSETrialResponse(trial domain.TrialRequest, body io.Reader, secret, gat
 					if first.Finish != "" {
 						res.Finish = first.Finish
 					}
-					var deltaText string
-					if first.Delta != nil {
-						deltaText = extractContentText(first.Delta.Content)
+					part := first.Delta
+					if part == nil {
+						part = first.Message
+					}
+					var deltaText, deltaReasoning string
+					if part != nil {
+						deltaText, deltaReasoning = extractContentAndReasoning(part.Content)
 						if deltaText == "" {
-							deltaText = first.Delta.Refusal
+							deltaText = part.Refusal
+						}
+						if rc := extractContentText(part.ReasoningContent); rc != "" {
+							deltaReasoning += rc
+						} else if r := extractContentText(part.Reasoning); r != "" {
+							deltaReasoning += r
 						}
 					}
 					if deltaText != "" {
 						answer.WriteString(deltaText)
 					}
-					if onDelta != nil && (deltaText != "" || first.Finish != "") {
-						if cbErr := onDelta(domain.TrialDelta{Text: deltaText, Finish: first.Finish}); cbErr != nil {
+					if deltaReasoning != "" {
+						reasoning.WriteString(deltaReasoning)
+					}
+					if onDelta != nil && (deltaText != "" || deltaReasoning != "" || first.Finish != "") {
+						if cbErr := onDelta(domain.TrialDelta{Text: deltaText, Reasoning: deltaReasoning, Finish: first.Finish}); cbErr != nil {
 							res.Answer = answer.String()
+							res.Reasoning = reasoning.String()
 							res.ElapsedMS = time.Since(start).Milliseconds()
 							return res, cbErr
 						}
@@ -291,40 +322,58 @@ func readSSETrialResponse(trial domain.TrialRequest, body io.Reader, secret, gat
 				break
 			}
 			res.Answer = answer.String()
+			res.Reasoning = reasoning.String()
 			res.ElapsedMS = time.Since(start).Milliseconds()
 			return res, responseError("MODEL_RESULT_UNKNOWN", "流式连接中途断开，结果未完整接收。请核对用量后再决定是否重发。")
 		}
 	}
 	res.Answer = answer.String()
+	res.Reasoning = reasoning.String()
 	res.ElapsedMS = time.Since(start).Milliseconds()
 	if !sawChunk {
 		return domain.TrialResult{}, responseError("MODEL_PROTOCOL", "网关未返回有效的流式内容。")
 	}
-	if res.Answer == "" && res.Finish != "length" && res.Finish != "content_filter" {
+	if res.Answer == "" && res.Reasoning == "" && res.Finish != "length" && res.Finish != "content_filter" {
 		return domain.TrialResult{}, responseError("MODEL_PROTOCOL", "网关流式回复为空。")
 	}
 	return res, nil
 }
 
 func extractContentText(raw json.RawMessage) string {
+	text, _ := extractContentAndReasoning(raw)
+	return text
+}
+
+func extractContentAndReasoning(raw json.RawMessage) (string, string) {
 	if len(raw) == 0 || string(raw) == "null" {
-		return ""
+		return "", ""
 	}
 	var text string
 	if json.Unmarshal(raw, &text) == nil {
-		return text
+		return text, ""
 	}
-	var blocks []struct{ Type, Text string }
+	var blocks []struct {
+		Type     string `json:"type"`
+		Text     string `json:"text"`
+		Thinking string `json:"thinking"`
+	}
 	if json.Unmarshal(raw, &blocks) == nil {
-		var b strings.Builder
+		var ans, think strings.Builder
 		for _, part := range blocks {
-			if part.Type == "text" || part.Type == "output_text" {
-				b.WriteString(part.Text)
+			switch part.Type {
+			case "text", "output_text":
+				ans.WriteString(part.Text)
+			case "thinking", "reasoning":
+				if part.Thinking != "" {
+					think.WriteString(part.Thinking)
+				} else {
+					think.WriteString(part.Text)
+				}
 			}
 		}
-		return b.String()
+		return ans.String(), think.String()
 	}
-	return ""
+	return "", ""
 }
 func parseTrialResponse(req domain.TrialRequest, b []byte) (domain.TrialResult, error) {
 	res := domain.TrialResult{Kind: req.Kind, Model: req.Model}
@@ -337,8 +386,10 @@ func parseTrialResponse(req domain.TrialRequest, b []byte) (domain.TrialResult, 
 		Choices    []struct {
 			Finish  string `json:"finish_reason"`
 			Message *struct {
-				Content json.RawMessage
-				Refusal string
+				Content          json.RawMessage `json:"content"`
+				ReasoningContent json.RawMessage `json:"reasoning_content"`
+				Reasoning        json.RawMessage `json:"reasoning"`
+				Refusal          string          `json:"refusal"`
 			}
 		}
 		Data []struct {
@@ -368,21 +419,42 @@ func parseTrialResponse(req domain.TrialRequest, b []byte) (domain.TrialResult, 
 		first := doc.Choices[0]
 		res.Finish = first.Finish
 		raw := first.Message.Content
-		if len(raw) > 0 && json.Unmarshal(raw, &res.Answer) != nil {
-			var blocks []struct{ Type, Text string }
-			if json.Unmarshal(raw, &blocks) != nil {
-				return res, invalid
-			}
-			for _, part := range blocks {
-				if part.Type == "text" || part.Type == "output_text" {
-					res.Answer += part.Text
+		if len(raw) > 0 && string(raw) != "null" {
+			var text string
+			if json.Unmarshal(raw, &text) == nil {
+				res.Answer = text
+			} else {
+				var blocks []struct {
+					Type     string `json:"type"`
+					Text     string `json:"text"`
+					Thinking string `json:"thinking"`
+				}
+				if json.Unmarshal(raw, &blocks) != nil {
+					return res, invalid
+				}
+				for _, part := range blocks {
+					switch part.Type {
+					case "text", "output_text":
+						res.Answer += part.Text
+					case "thinking", "reasoning":
+						if part.Thinking != "" {
+							res.Reasoning += part.Thinking
+						} else {
+							res.Reasoning += part.Text
+						}
+					}
 				}
 			}
+		}
+		if rc := extractContentText(first.Message.ReasoningContent); rc != "" {
+			res.Reasoning += rc
+		} else if r := extractContentText(first.Message.Reasoning); r != "" {
+			res.Reasoning += r
 		}
 		if res.Answer == "" {
 			res.Answer = first.Message.Refusal
 		}
-		if res.Answer == "" && res.Finish != "length" && res.Finish != "content_filter" {
+		if res.Answer == "" && res.Reasoning == "" && res.Finish != "length" && res.Finish != "content_filter" {
 			return res, invalid
 		}
 	case "embedding":

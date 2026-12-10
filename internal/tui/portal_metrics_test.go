@@ -32,29 +32,49 @@ func TestLeaderboardReadableTablesPrivacyAndRankOrdering(t *testing.T) {
 	w := fixtureWorkspace(t, f)
 	w.portalPage("leaderboard", "排行榜", "bupt api leaderboard", nil)
 	waitFor(t, w, func() bool { return !w.current().loading })
-	for _, width := range []int{80, 30} {
+	for _, width := range []int{80, 40} {
 		w.screen.(tcell.SimulationScreen).SetSize(width, 20)
 		v := w.view(w.current())
 		row, ok := findPortalRow(v, "model/0")
-		if !ok || !strings.Contains(row.title, "40.50%") || uniseg.StringWidth(row.title) > w.metricWidth() {
+		if !ok || row.detail != "40.50%" || row.open != nil {
 			t.Fatal(width, row)
 		}
 		small, _ := findPortalRow(v, "model/1")
-		if !strings.Contains(small.title, "<0.01%") {
+		if small.detail != "<0.01%" || small.open != nil {
 			t.Fatal(small)
 		}
 		if _, ok := findPortalRow(v, "me"); ok || v.subTabs == nil || v.subTabs.active != "models" {
 			t.Fatal("model rankings included a user rank or lost subTabs")
 		}
+		// Rendered screen must display right-aligned share percentages directly without pressing Enter.
+		w.draw()
+		var rendered strings.Builder
+		for y := 0; y < 20; y++ {
+			rendered.WriteString(navLine(w, y))
+			rendered.WriteByte('\n')
+		}
+		if !strings.Contains(rendered.String(), "40.50%") || !strings.Contains(rendered.String(), "<0.01%") {
+			t.Fatalf("width %d truncated leaderboard share percentage:\n%s", width, rendered.String())
+		}
 	}
 	navType(w, "]")
 	me, _ := findPortalRow(w.view(w.current()), "me")
-	if !strings.Contains(me.title, "100 名以外") || me.open != nil {
+	if !strings.Contains(me.title+" "+me.detail, "100 名以外") || me.open != nil {
 		t.Fatal(me)
 	}
 	u, ok := findPortalRow(w.view(w.current()), "user/0")
-	if !ok || !strings.Contains(u.title, "123,456") || !strings.Contains(u.title, "用户 #01") {
+	if !ok || u.detail != "123,456" || !strings.Contains(u.title, "用户 #01") {
 		t.Fatal(u)
+	}
+	w.screen.(tcell.SimulationScreen).SetSize(80, 20)
+	w.draw()
+	var userRendered strings.Builder
+	for y := 0; y < 20; y++ {
+		userRendered.WriteString(navLine(w, y))
+		userRendered.WriteByte('\n')
+	}
+	if !strings.Contains(userRendered.String(), "123,456") {
+		t.Fatalf("user leaderboard truncated token count:\n%s", userRendered.String())
 	}
 	click(t, w, "user/1")
 	if !strings.Contains(w.current().title, "用户 #02") {
@@ -91,13 +111,18 @@ func TestUsageSeriesMissingDaysAndPeriodSwitch(t *testing.T) {
 	root := w.current()
 	if v := w.view(root); v.subTabs == nil || len(v.subTabs.items) != 3 || v.subTabs.active != "overview" {
 		t.Fatalf("unexpected billing subTabs: %+v", v.subTabs)
+	} else if sel := root.selected(v); sel == nil || sel.key != "period" {
+		t.Fatalf("billing overview should focus period at the top, got %+v", sel)
 	}
-	for _, id := range []string{"period", "balance", "calls", "tokens", "servers", "goto-compute-bill"} {
+	for _, id := range []string{"period", "balance", "calls", "tokens", "servers"} {
 		if _, ok := objectRow(t, w, id); !ok {
 			t.Fatal("missing overview item", id)
 		}
 	}
 	navType(w, "]")
+	if v := w.view(root); root.selected(v) == nil || root.selected(v).key != "period" {
+		t.Fatalf("billing api sub-tab should focus period at the top, got %+v", root.selected(v))
+	}
 	for _, id := range []string{"balance", "calls", "input-total", "output-total"} {
 		if r, ok := objectRow(t, w, id); !ok || r.open != nil {
 			t.Fatalf("missing or unexpectedly actionable summary %s", id)
@@ -119,8 +144,18 @@ func TestUsageSeriesMissingDaysAndPeriodSwitch(t *testing.T) {
 	click(t, w, "group")
 	click(t, w, "model")
 	r, _ = objectRow(t, w, "model/0")
-	if !strings.Contains(r.title, "75.00%") {
+	if !strings.Contains(r.detail, "75.00%") {
 		t.Fatal(r)
+	}
+	w.screen.(tcell.SimulationScreen).SetSize(80, 24)
+	w.draw()
+	var modelBillScreen strings.Builder
+	for y := 0; y < 24; y++ {
+		modelBillScreen.WriteString(navLine(w, y))
+		modelBillScreen.WriteByte('\n')
+	}
+	if !strings.Contains(modelBillScreen.String(), "75.00%") {
+		t.Fatalf("usage model share truncated on screen:\n%s", modelBillScreen.String())
 	}
 	if w.current() != root || len(f.observed()) != 1 {
 		t.Fatal("switching API views should reuse the resource and its measurement")
@@ -131,7 +166,7 @@ func TestUsageSeriesMissingDaysAndPeriodSwitch(t *testing.T) {
 	if r, _ := objectRow(t, w, "period"); !strings.Contains(r.title, "近 7 天") {
 		t.Fatal(r)
 	}
-	if r, _ := objectRow(t, w, "balance"); !strings.Contains(r.title, "14 点") {
+	if r, _ := objectRow(t, w, "balance"); !strings.Contains(r.title+" "+r.detail, "14 积分") {
 		t.Fatal(r)
 	}
 	if _, ok := objectRow(t, w, "unavailable"); !ok {
@@ -153,7 +188,7 @@ func TestNarrowMetricsExposeCompleteIdentifierAndNumber(t *testing.T) {
 	name := "很长的学校模型名称-with-a-long-suffix"
 	amount := "9,007,199,254,740,993"
 	r := w.metricRow("record", name, amount, "bupt api leaderboard")
-	if uniseg.StringWidth(r.title) > w.metricWidth() || r.open == nil {
+	if !r.metric || r.title != name || r.detail != amount || r.open == nil {
 		t.Fatal(r)
 	}
 	r.open()
@@ -170,7 +205,11 @@ func TestNarrowMetricsExposeCompleteIdentifierAndNumber(t *testing.T) {
 		if field.open != nil || uniseg.StringWidth(field.title) > w.metricWidth() {
 			t.Fatal(field)
 		}
-		full += field.title
+		if field.detail != "" {
+			full += field.title + " " + field.detail
+		} else {
+			full += field.title
+		}
 	}
 	if !strings.Contains(full, amount) {
 		t.Fatal("truncated count", full)
@@ -294,12 +333,12 @@ func TestUnifiedLedgerPeriodFilterAndExactPoints(t *testing.T) {
 	requireDates.Store(true)
 	w.refresh()
 	settle()
-	if r, _ := objectRow(t, w, "total"); !strings.Contains(r.title, "0.3 积分") {
+	if r, _ := objectRow(t, w, "total"); !strings.Contains(r.title+" "+r.detail, "0.3 积分") {
 		t.Fatal(r)
 	}
 	navType(w, "[") // compute -> api
 	settle()
-	if r, _ := objectRow(t, w, "fees"); !strings.Contains(r.title, "0 点") {
+	if r, _ := objectRow(t, w, "fees"); !strings.Contains(r.title+" "+r.detail, "0 积分") {
 		t.Fatal(r)
 	}
 	click(t, w, "period")

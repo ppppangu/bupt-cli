@@ -120,13 +120,11 @@ func TestProjectFileActionsKeepScopeAndReloadAfterChange(t *testing.T) {
 	w.back()
 	calls := recordFormCalls(w, "data.edit", func(p map[string]any) (any, error) { return "ok", nil })
 	click(t, w, "action/compute/storage/rename")
-	click(t, w, "arg")
 	input := w.input
 	w.input = nil
 	if err := input.done("changed"); err != nil {
 		t.Fatal(err)
 	}
-	click(t, w, "go")
 	waitFor(t, w, func() bool { return !w.current().loading })
 	click(t, w, "submit")
 	waitFor(t, w, func() bool { return !w.current().submitting })
@@ -139,8 +137,7 @@ func TestProjectFileActionsKeepScopeAndReloadAfterChange(t *testing.T) {
 			t.Fatal(p)
 		}
 	}
-	w.back() // Result → form.
-	w.back() // Form → original file.
+	w.back() // Result → original file.
 	waitFor(t, w, func() bool { return !w.current().loading })
 	if _, ok := objectRow(t, w, "get"); ok {
 		t.Fatal("renamed file still offers download")

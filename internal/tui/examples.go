@@ -94,8 +94,13 @@ func (w *workspace) integrationExamples(seed *trialForm) {
 			w.rememberTrial(f, saved.outcome, saved.turns...)
 		}
 	}
-	var expanded, config bool
-	p.load = func(ctx context.Context) (func() content, error) {
+	var config bool
+	p.load = w.integrationExamplesLoader(p, browser, &config, nil)
+	w.push(p)
+}
+
+func (w *workspace) integrationExamplesLoader(p *page, browser *exampleBrowser, config *bool, wrap func(content) content) func(context.Context) (func() content, error) {
+	return func(ctx context.Context) (func() content, error) {
 		guide, ge := w.readTrialPage(ctx, "guide")
 		catalog, ce := w.readTrialPage(ctx, "model")
 		base, _ := guide.Data["base_url"].(string)
@@ -112,8 +117,11 @@ func (w *workspace) integrationExamples(seed *trialForm) {
 			if ce != nil {
 				v.facts = append(v.facts, whenError(ce))
 			}
-			if base == "" {
-				v.facts = append(v.facts, "Base URL 待学校提供，可在环境变量 BUPT_BASE_URL 中设置。")
+			v.rows = append(v.rows, sectionHeader("code-base", "接入地址（Base URL）"))
+			if base != "" {
+				v.rows = append(v.rows, primaryLink("base", "复制 Base URL", base, "bupt api guide", func() { w.copySnippet(base) }))
+			} else {
+				v.rows = append(v.rows, info("Base URL", "待学校提供，可在环境变量 BUPT_BASE_URL 中设置"))
 			}
 			var f *trialForm
 			if len(models) > 0 {
@@ -121,6 +129,7 @@ func (w *workspace) integrationExamples(seed *trialForm) {
 			} else if ce != nil {
 				f = browser.drafts[browser.model]
 			}
+			v.rows = append(v.rows, sectionHeader("code-config", "示例代码配置"))
 			if len(models) > 0 {
 				v.rows = append(v.rows, link("model", "模型", browser.model, "bupt api model", func() {
 					w.modelPicker(models, browser.model, func(m domain.PortalModel) {
@@ -151,30 +160,33 @@ func (w *workspace) integrationExamples(seed *trialForm) {
 					w.chooseExample("选择示例格式", snippetFormats, browser.format.id, func(c exampleChoice) {
 						browser.format = c
 						if c.id == "json" {
-							config = false
+							*config = false
 						}
 					})
 				}))
-				w.trialInputRows(&v, f, nil)
-				w.trialLimitRow(&v, f)
 				if format.id != "json" {
-					key := cmp.Or(f.keyName, f.key, "选择或创建")
+					key := cmp.Or(f.keyName, f.key, "选择或创建密钥")
 					if f.external && format.id != "bupt" {
 						key = "环境变量 BUPT_API_KEY"
 					}
-					envDetail := "切换到导出 API Key 命令"
-					if config {
-						envDetail = "当前预览配置命令 · 回车切回代码"
+					envDetail := "切换预览 export API Key 命令"
+					if *config {
+						envDetail = "当前预览导出命令 · 回车切回示例代码"
 					}
-					v.rows = append(v.rows, link("setup", "调用密钥", key, "bupt api key", func() { w.selectTrialKey(p, f, nil, format.id != "bupt") }), link("config", "环境变量配置", envDetail, "", func() { config = !config; expanded = false }))
+					v.rows = append(v.rows,
+						link("setup", "调用密钥", key, "bupt api key", func() { w.selectTrialKey(p, f, nil, format.id != "bupt") }),
+						link("config", "环境变量配置", envDetail, "", func() { *config = !*config }),
+					)
 				}
+				w.trialInputRows(&v, f, nil)
+				w.trialLimitRow(&v, f)
 				cmd := cmdline(f.args(false, "--format", format.id)...)
 				generate := f.model.ExampleCode
 				if f.similarity {
 					generate = f.model.SimilarityExample
 				}
 				body, err := generate(f.input, format.id, base)
-				if config && format.id != "json" {
+				if *config && format.id != "json" {
 					hint := "在运行程序的终端配置密钥。"
 					if f.similarity && format.id == "curl" {
 						hint = "curl 取得向量，Python 3 标准库计算余弦相似度。"
@@ -198,30 +210,28 @@ func (w *workspace) integrationExamples(seed *trialForm) {
 				} else {
 					v.panelTitle = "接入代码 · " + format.label
 				}
+				v.rows = append(v.rows, sectionHeader("code-export", "复制与导出"))
 				if err != nil {
 					v.panel = []string{"补全输入即可预览此格式的代码。"}
 				} else {
 					p.copyText = body
 					v.panel = strings.Split(body, "\n")
 					caption := "代码"
-					if config {
-						caption = "配置说明"
+					if *config {
+						caption = "配置命令"
 					}
-					v.rows = append(v.rows, link("copy", "复制"+caption, "c · 全文", cmd, func() { w.copySnippet(body) }), link("save", "另存"+caption, "s · 写入新文件", cmd, func() { w.saveSnippet(body) }), link("preview", "展开或收起全文", format.label, cmd, func() { expanded = !expanded }))
+					v.rows = append(v.rows,
+						link("copy", "复制"+caption, "快捷键 c · 复制全文", cmd, func() { w.copySnippet(body) }),
+						link("save", "另存"+caption, "快捷键 s · 写入新文件", cmd, func() { w.saveSnippet(body) }),
+					)
 				}
-				v.rows = append(v.rows, navLink("trial", "对话与调试", "带当前模型和输入打开调试台", "bupt help api model invoke --all", func() { w.switchWorkbench("trial", f) }))
 			}
-			if base != "" {
-				v.rows = append(v.rows, link("base", "复制 Base URL", base, "bupt api guide", func() { w.copySnippet(base) }))
-			}
-			if expanded && p.copyText != "" {
-				v.panel = nil
-				v.rows = append(v.rows, w.textContent(p.copyText).rows...)
+			if wrap != nil {
+				v = wrap(v)
 			}
 			return v
 		}, firstAccessError(ge, ce)
 	}
-	w.push(p)
 }
 
 func (b *exampleBrowser) draft(models []domain.PortalModel) *trialForm {

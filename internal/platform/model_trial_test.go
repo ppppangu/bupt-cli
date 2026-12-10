@@ -221,6 +221,32 @@ func TestReadSSETrialResponseStreamingUsageAndSafety(t *testing.T) {
 	if partial.Answer != "一半" {
 		t.Fatalf("lost partial answer: %q", partial.Answer)
 	}
+
+	// Reasoning models emitting delta.reasoning_content + delta.content stream both cleanly.
+	reasoningSSE := strings.Join([]string{
+		`data: {"id":"resp-r1","choices":[{"delta":{"reasoning_content":"先分析问题。","content":null},"finish_reason":null}]}`,
+		`data: {"id":"resp-r1","choices":[{"delta":{"content":"答案如下。"},"finish_reason":"stop"}]}`,
+		`data: [DONE]`,
+		"",
+	}, "\n")
+	var gotThink, gotAns strings.Builder
+	rRes, err := readSSETrialResponse(req, strings.NewReader(reasoningSSE), "top-secret-key", "gw-4", time.Now(), func(d domain.TrialDelta) error {
+		gotThink.WriteString(d.Reasoning)
+		gotAns.WriteString(d.Text)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rRes.Reasoning != "先分析问题。" || rRes.Answer != "答案如下。" || gotThink.String() != "先分析问题。" || gotAns.String() != "答案如下。" {
+		t.Fatalf("reasoning stream mismatch: res=%+v think=%q ans=%q", rRes, gotThink.String(), gotAns.String())
+	}
+
+	// Non-streaming JSON response with message.reasoning_content is also preserved.
+	nonStream, err := parseTrialResponse(req, []byte(`{"choices":[{"finish_reason":"length","message":{"reasoning_content":"思考片段","content":""}}]}`))
+	if err != nil || nonStream.Reasoning != "思考片段" || nonStream.Finish != "length" {
+		t.Fatalf("non-stream reasoning mismatch: res=%+v err=%v", nonStream, err)
+	}
 }
 
 type failingReader struct{}

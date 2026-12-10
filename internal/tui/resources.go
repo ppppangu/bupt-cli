@@ -122,34 +122,59 @@ func (w *workspace) templateList(create bool) {
 	p = queryPage(w, title, "bupt compute catalog", "resources.overview", map[string]any{"cached": w.Cached}, false, func(result domain.ResourceOverview) content {
 		v := content{empty: "此账号暂无可见模板。", facts: slices.Clone(result.Warnings)}
 		online := !w.Cached && result.CatalogSource == "live"
+		if result.QuotaSource == "live" && len(result.Capacity) > 0 {
+			w.report.Capacity = result.Capacity
+		}
+		caps := result.Capacity
+		if len(caps) == 0 {
+			caps = w.report.Capacity
+		}
 		if result.CatalogSource == "unavailable" {
 			v.empty = "还没有可用的模板目录。"
 		} else if !online {
 			v.facts = append(v.facts, "已保存的模板目录 · 完整规格和创建需要在线读取")
 		}
 		live = online
-		if !create && online {
-			v.facts = append(v.facts, "选中规格可查看默认日价。实际库存以学校分配为准。")
+		if online {
+			fresh := "移动光标实时查询默认日价，按 r 立即刷新（实际库存以学校分配为准）"
+			if result.CatalogAt != nil && !result.CatalogAt.IsZero() {
+				fresh = "学校实时目录（" + result.CatalogAt.Local().Format("15:04:05") + "）· 移动光标查日价，按 r 刷新"
+			}
+			v.facts = append(v.facts, fresh)
+		}
+		quotaLine, instanceFull, instTxt := computeQuotaSummary(caps)
+		if quotaLine != "" {
+			v.facts = append(v.facts, quotaLine)
+		}
+		if create && online && instanceFull {
+			v.facts = append(v.facts, "⚠ 实例配额已满（"+instTxt+"）：回收站中已停机的服务器也占名额，需先删除旧服务器或申请提额。")
+			v.rows = append(v.rows,
+				sectionHeader("quota-full", "实例配额已满处理"),
+				navLink("quota-back-instances", "返回我的服务器（恢复或永久删除旧实例）", "进入已有服务器详情，可重新分配恢复或永久删除腾出名额", "bupt compute instance", w.back),
+				navLink("quota-request-up", "申请提高实例配额…", "向学校提交提高实例数量上限的申请", "bupt compute quota request", w.quotaRequests),
+			)
 		}
 		for _, pool := range result.Pools {
 			if len(pool.Templates) != 0 {
-				v.rows = append(v.rows, row{key: "pool/" + pool.ID, title: pool.Name})
+				v.rows = append(v.rows, row{kind: rowSection, key: "pool/" + pool.ID, title: pool.Name})
 			}
 			for _, t := range pool.Templates {
-				name := strings.TrimSpace(t.Name + " " + t.Version)
-				summary := resourceSummary(t.Resources)
-				if q := quotes[string(t.ID)]; q != nil {
+				tmpl := t
+				poolName := pool.Name
+				name := strings.TrimSpace(tmpl.Name + " " + tmpl.Version)
+				summary := resourceSummary(tmpl.Resources)
+				if q := quotes[string(tmpl.ID)]; q != nil {
 					summary = strings.TrimSpace(q.label() + " · " + summary)
 				}
-				cmd := cmdline("compute", "catalog", "show", string(t.ID))
-				r := navLink("spec/"+string(t.ID), name, summary, cmd, func() {
+				cmd := cmdline("compute", "catalog", "show", string(tmpl.ID))
+				r := navLink("spec/"+string(tmpl.ID), name, summary, cmd, func() {
 					switch {
 					case !online:
-						w.textPage(name, cmd, strings.Join([]string{pool.Name, name, summary, "模板 ID " + string(t.ID)}, "\n"))
+						w.textPage(name, cmd, strings.Join([]string{poolName, name, summary, "模板 ID " + string(tmpl.ID)}, "\n"))
 					case create:
-						w.createFromTemplate(t, pool.Name)
+						w.createFromTemplate(tmpl, poolName, caps)
 					default:
-						w.specPage(domain.Spec{ID: t.ID, Name: t.Name, Version: t.Version})
+						w.specPage(domain.Spec{ID: tmpl.ID, Name: tmpl.Name, Version: tmpl.Version})
 					}
 				})
 				if create && online {
@@ -174,7 +199,7 @@ func (w *workspace) templateList(create bool) {
 		}
 		return v
 	})
-	if !create && !w.Cached {
+	if !w.Cached {
 		var selected string
 		generation := -1
 		cancelPending := func() {
@@ -250,23 +275,47 @@ func constraintGroups(v any) map[string]specGroup {
 	return groups
 }
 func constraintRows(v any) []row {
+	schema := parseSpecSchema(domain.Spec{Options: map[string]any{"resourceConstraints": v}})
+	if schema.HasGroups && !schema.MultiGroup {
+		var rows []row
+		for i, b := range schema.Bundles {
+			detail := b.Label
+			if b.IsDefault {
+				detail += "（模板默认）"
+			}
+			rows = append(rows, info(fmt.Sprintf("可选档位 %d", i+1), detail))
+		}
+		for _, ch := range schema.Choices {
+			formatted := make([]string, 0, len(ch.Options))
+			for _, o := range ch.Options {
+				formatted = append(formatted, formatConstraintValue(ch.Type, o))
+			}
+			detail := formatConstraintValue(ch.Type, ch.Default) + " · 可选 " + strings.Join(formatted, " / ")
+			rows = append(rows, info(ch.Label, detail))
+		}
+		for _, fx := range schema.Fixed {
+			rows = append(rows, info(fx.Label, fx.Value+"（固定）"))
+		}
+		return rows
+	}
 	groups := constraintGroups(v)
 	var rows []row
 	for _, k := range orderedKeys(groups) {
 		g := groups[k]
 		for _, f := range g.Constraints {
-			detail := f.Value
-			if f.Options != "" {
-				detail += " · 可选 " + strings.ReplaceAll(f.Options, ",", " / ")
+			detail := formatConstraintValue(f.Type, f.Value)
+			if opts := splitConstraintOptions(f.Options); len(opts) > 0 {
+				formatted := make([]string, 0, len(opts))
+				for _, o := range opts {
+					formatted = append(formatted, formatConstraintValue(f.Type, o))
+				}
+				detail += " · 可选 " + strings.Join(formatted, " / ")
 			}
-			name := f.Type
-			if name == "Memory" {
-				name = "内存 (MiB)"
-			}
-			if len(groups) > 1 {
+			name := constraintFieldLabel(f.Type)
+			if len(groups) > 1 && g.NodeName != "" {
 				name = g.NodeName + " " + name
 			}
-			rows = append(rows, row{key: k + "/" + f.Type, title: name, detail: detail})
+			rows = append(rows, row{kind: rowInfo, key: k + "/" + f.Type, title: name, detail: detail})
 		}
 	}
 	return rows
@@ -280,22 +329,27 @@ func (w *workspace) specPage(s domain.Spec) {
 			return content{empty: "模板已变更，请返回资源目录重新选择。"}
 		}
 		v := content{facts: []string{strings.TrimSpace(s.Name+" "+s.Version) + "   ·   " + value(s.Options["poolDisplayName"]), resourceSummary(object(s.Options["resourceSummary"]))}}
-		v.rows = []row{navLink("create", "用此机型新建服务器…", "下一步填写名称、时长与到期动作", cmdline("instance", "create", "NAME", "--spec-id", string(s.ID)), func() { w.createForm(s, nil) }),
-			link("estimate", "刷新机型日价", "查询默认配置每日积分", cmdline("compute", "catalog", "estimate", "--spec-id", string(s.ID)), func() { w.loadDraftQuote(quote) })}
-		v.rows = append(v.rows,
-			w.contextAction("自定义配置估价", "按所选 CPU、GPU 和内存查询价格", []string{"compute", "catalog", "estimate"}, "--spec-id="+string(s.ID)),
-			w.contextAction("保存为常用配置", "命名后下次开卡直接复用", []string{"compute", "preset", "set"}, "--spec-id="+string(s.ID)),
-		)
-		v.rows = append(v.rows, constraintRows(s.Options["resourceConstraints"])...)
 		if quote.quote != nil {
 			v.facts = append(v.facts, quote.quote.label())
+		}
+		v.rows = append(v.rows, sectionHeader("spec-info", "规格与可选档位"))
+		v.rows = append(v.rows, constraintRows(s.Options["resourceConstraints"])...)
+		if imgs := templateImages(s.Options); len(imgs) > 0 {
+			v.rows = append(v.rows, info("预装镜像", strings.Join(imgs, "、")))
 		}
 		if d := seconds(s.Options["expDuration"]); d != "" {
 			v.rows = append(v.rows, info("平台默认时长", d))
 		}
 		v.rows = append(v.rows, info("模板 ID", string(s.ID)))
+		v.rows = append(v.rows,
+			sectionHeader("spec-actions", "可用操作"),
+			primaryLink("create", "用此机型新建服务器…", "下一步填写名称、选择规格档位与运行时长", cmdline("instance", "create", "NAME", "--spec-id", string(s.ID)), func() { w.createForm(s, nil) }),
+			navLink("estimate-pick", "按档位查询日价", "直接选择学校提供的各规格档位并实时比价", cmdline("compute", "catalog", "estimate", "--spec-id", string(s.ID)), func() { w.specEstimatePicker(s) }),
+			link("estimate", "刷新默认日价", "重新查询默认配置每日积分", cmdline("compute", "catalog", "estimate", "--spec-id", string(s.ID)), func() { w.loadDraftQuote(quote) }),
+			w.contextAction("保存为常用配置", "命名后下次开卡直接复用", []string{"compute", "preset", "set"}, "--spec-id="+string(s.ID)),
+		)
 		if s.Description != "" {
-			v.rows = append(v.rows, navLink("desc", "说明", s.Description, cmd, func() { w.textPage("模板说明", cmd, s.Description) }))
+			v.rows = append(v.rows, navLink("desc", "查看机型说明", s.Description, cmd, func() { w.textPage("模板说明", cmd, s.Description) }))
 		}
 		return v
 	})
@@ -454,24 +508,36 @@ func (w *workspace) presetDetailPage(name string) {
 			return content{empty: "此常用配置已移除。"}
 		}
 		c := content{facts: []string{"机型模板 " + string(p.SpecID), policyText(p.Policy)}}
-		if !w.Cached {
-			c.rows = append(c.rows, navLink("create", "按此配置新建服务器…", "预览日价后提交", cmdline("instance", "create", "NAME", "--preset", name), func() { w.createForm(domain.Spec{ID: p.SpecID}, &p) }),
-				link("estimate", "查询日价估算", "读取该配置的实时日价", cmdline("compute", "catalog", "estimate", "--preset", name), func() { w.estimate(&draft{spec: domain.Spec{ID: p.SpecID}, preset: &p}) }))
-			c.rows = append(c.rows, w.contextAction("修改配置", "调整规格与到期策略", []string{"compute", "preset", "set"}, name))
-			if w.Config.DefaultPreset == name {
-				c.rows = append(c.rows, w.contextAction("取消设为默认", "新建服务器时不再自动带入此配置", []string{"compute", "preset", "use"}, "-"))
-			} else {
-				c.rows = append(c.rows, w.contextAction("设为默认配置", "新建服务器优先使用此配置", []string{"compute", "preset", "use"}, name),
-					w.contextAction("删除此配置", "从配置文件中移除", []string{"compute", "preset", "rm"}, name))
-			}
-		}
+		c.rows = append(c.rows, sectionHeader("preset-info", "配置详情"), info("机型模板", string(p.SpecID)), info("托管策略", policyText(p.Policy)))
 		for _, group := range orderedKeys(p.Constraints) {
 			b, _ := json.Marshal(p.Constraints[group])
 			var fields []struct{ Type, Value string }
 			if json.Unmarshal(b, &fields) == nil {
 				for _, f := range fields {
-					c.rows = append(c.rows, row{key: group + "/" + f.Type, title: f.Type, detail: f.Value})
+					c.rows = append(c.rows, info(f.Type, f.Value))
 				}
+			}
+		}
+		if !w.Cached {
+			c.rows = append(c.rows,
+				sectionHeader("preset-actions", "配置操作"),
+				primaryLink("create", "按此配置新建服务器…", "预览日价后提交", cmdline("instance", "create", "NAME", "--preset", name), func() { w.createForm(domain.Spec{ID: p.SpecID}, &p) }),
+				link("estimate", "查询日价估算", "读取该配置的实时日价", cmdline("compute", "catalog", "estimate", "--preset", name), func() { w.estimate(&draft{spec: domain.Spec{ID: p.SpecID}, preset: &p}) }),
+				w.contextAction("修改配置", "调整规格与到期策略", []string{"compute", "preset", "set"}, name),
+			)
+			if w.Config.DefaultPreset == name {
+				unset := link("action/compute/preset/use", "取消设为默认", "新建服务器时不再自动带入此配置", cmdline("compute", "preset", "use", "-"), func() {
+					w.reviewForm(formRequest{method: "preset.use", params: map[string]any{"target": "-"}, command: []string{"compute", "preset", "use", "-"}}, true, "取消默认配置", "原默认配置  "+name, "取消后，新建服务器将使用系统默认策略。")
+				})
+				c.rows = append(c.rows, unset)
+			} else {
+				setDef := link("action/compute/preset/use", "设为默认配置", "新建服务器优先使用此配置", cmdline("compute", "preset", "use", name), func() {
+					w.reviewForm(formRequest{method: "preset.use", params: map[string]any{"target": name}, command: []string{"compute", "preset", "use", name}}, true, "设为默认配置", "配置名称  "+name, "设置后，新建服务器将优先带入此配置。")
+				})
+				rmRow := dangerLink("action/compute/preset/rm", "删除此配置", "从本机配置文件中移除", cmdline("compute", "preset", "rm", name), func() {
+					w.reviewForm(formRequest{method: "preset.rm", params: map[string]any{"target": name}, command: []string{"compute", "preset", "rm", name}}, true, "删除常用配置", "配置名称  "+name, "将从本机配置文件中删除此常用配置（不影响已有服务器）。")
+				})
+				c.rows = append(c.rows, setDef, rmRow)
 			}
 		}
 		return c

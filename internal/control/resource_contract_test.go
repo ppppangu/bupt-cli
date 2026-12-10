@@ -278,3 +278,81 @@ func TestCloneAndCustomServiceCapabilityGuards(t *testing.T) {
 	_, e = c.buildTask(context.Background(), "bupt", "service-add", params(map[string]any{"target": source.ID, "name": "custom", "port": 2222}))
 	resourceContractCode(t, e, "INVALID_STATE")
 }
+
+func TestPersonalQuotaBlocksFullInstanceAndOverCeilingCreate(t *testing.T) {
+	c, a, _ := resourceContractFixture(t)
+	a.snapshotValue.Quota = map[string]any{
+		"UserQuota:1262265928007682": map[string]any{
+			"appCount":     1,
+			"appCountUsed": 1,
+			"gpu":          100,
+			"gpuUsed":      0,
+			"cpu":          16,
+			"cpuUsed":      0,
+			"memory":       61440,
+			"memoryUsed":   0,
+		},
+	}
+	// Personal create blocked when instance quota is 1/1.
+	_, err := c.ManagedOperation(context.Background(), "bupt", "create", params(map[string]any{
+		"name": "quota-full", "spec_id": a.specification.ID, "max_runtime": "30m", "dry_run": true,
+	}))
+	resourceContractCode(t, err, "QUOTA_EXCEEDED")
+	if !strings.Contains(err.Error(), "实例配额已满") {
+		t.Fatalf("expected clear instance quota message, got: %v", err)
+	}
+
+	// Project-scoped create is not blocked by personal UserQuota.
+	if _, err := c.buildTask(context.Background(), "bupt", "create", params(map[string]any{
+		"name": "project-ok", "spec_id": a.specification.ID, "group_id": "31",
+	})); err != nil {
+		t.Fatalf("project-scoped create should bypass personal UserQuota: %v", err)
+	}
+
+	// Free instance slot, but cap ceiling at default tier (0.1 GPU, 2 CPU, 6 GiB).
+	a.snapshotValue.Quota = map[string]any{
+		"UserQuota:1262265928007682": map[string]any{
+			"appCount":     2,
+			"appCountUsed": 0,
+			"gpu":          10,
+			"gpuUsed":      0,
+			"cpu":          2,
+			"cpuUsed":      0,
+			"memory":       6144,
+			"memoryUsed":   0,
+		},
+	}
+	if _, err := c.buildTask(context.Background(), "bupt", "create", params(map[string]any{
+		"name": "fits-ceiling", "spec_id": a.specification.ID,
+	})); err != nil {
+		t.Fatalf("default tier should fit quota ceiling: %v", err)
+	}
+	_, err = c.buildTask(context.Background(), "bupt", "create", params(map[string]any{
+		"name": "over-ceiling", "spec_id": a.specification.ID, "resources": map[string]string{"gpu": "0.2:A100:8192"},
+	}))
+	resourceContractCode(t, err, "QUOTA_EXCEEDED")
+	if !strings.Contains(err.Error(), "配额上限") {
+		t.Fatalf("expected ceiling message, got: %v", err)
+	}
+
+	// Enough ceiling, but insufficient remaining available quota.
+	a.snapshotValue.Quota = map[string]any{
+		"UserQuota:1262265928007682": map[string]any{
+			"appCount":     2,
+			"appCountUsed": 1,
+			"gpu":          100,
+			"gpuUsed":      90,
+			"cpu":          16,
+			"cpuUsed":      14,
+			"memory":       61440,
+			"memoryUsed":   55296,
+		},
+	}
+	_, err = c.buildTask(context.Background(), "bupt", "create", params(map[string]any{
+		"name": "over-avail", "spec_id": a.specification.ID, "resources": map[string]string{"gpu": "0.2:A100:8192"},
+	}))
+	resourceContractCode(t, err, "QUOTA_EXCEEDED")
+	if !strings.Contains(err.Error(), "可用配额") {
+		t.Fatalf("expected remaining quota message, got: %v", err)
+	}
+}

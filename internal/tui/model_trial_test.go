@@ -283,7 +283,7 @@ func TestPlaygroundShortcutAndKeyCreationReturnToDraft(t *testing.T) {
 		return page, nil
 	}}
 	w := fixtureWorkspace(t, f)
-	click(t, w, "trial")
+	w.openDirectChatTrial()
 	p := w.current()
 	waitFor(t, w, func() bool { return !p.loading && p.custom != nil })
 	cw := p.custom.(*chatWorkbench)
@@ -297,7 +297,6 @@ func TestPlaygroundShortcutAndKeyCreationReturnToDraft(t *testing.T) {
 	click(t, w, "name")
 	typeTrialText(w, "new")
 	trialKey(w, tcell.KeyEnter)
-	click(t, w, "preview")
 	click(t, w, "submit")
 	waitFor(t, w, func() bool { return w.current() == p && !p.loading })
 	if cw.composerText() != "我的草稿" || cw.form.keyName != "new" || w.current() != p {

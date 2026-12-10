@@ -38,7 +38,11 @@ func TestLoginRefreshesMetadataOnExamplesAndTrialPages(t *testing.T) {
 			}
 			w.startAccountView()
 			stream := b.stream(t, true)
-			click(t, w, tc.entry)
+			if tc.entry == "guide" {
+				w.current().setSubView("guide")
+			} else {
+				w.openDirectChatTrial()
+			}
 			p := w.current()
 			waitFor(t, w, func() bool { return !p.loading && (tc.entry != "trial" || p.custom != nil) })
 			if !p.blockedByLogin || p.problem != "" {

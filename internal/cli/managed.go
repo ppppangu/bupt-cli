@@ -116,6 +116,10 @@ func withHint(original *domain.Error) *domain.Error {
 		d.Hint = "给原命令加 --dry-run，重新核对学校估价"
 	case "GUARD_COST_LIMIT_EXCEEDED", "GUARD_RUNTIME_LIMIT_EXCEEDED", "GUARD_AUTO_RENEW_FORBIDDEN":
 		d.Hint = "在 ~/.bupt/config.toml 中调整 [agent_guard] 并执行 bupt agent reload，或降低申请规格/时限"
+	case "QUOTA_EXCEEDED":
+		d.Hint = "运行 bupt compute quota 查看配额；回收站旧服务器也占实例名额（可恢复复用或永久删除），或用 bupt compute quota request 申请提额"
+	case "TASK_1100":
+		d.Hint = "学校平台中止了创建请求（1100）：请先运行 bupt compute quota 检查实例/资源配额是否已满，并确认服务器名称无特殊字符"
 	}
 	if d.RunID != "" {
 		next := "bupt compute instance wait --operation " + d.RunID

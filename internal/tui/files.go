@@ -43,33 +43,53 @@ func (w *workspace) invalidateStorage() {
 }
 
 func (w *workspace) stores() { w.projectStores("") }
+
+func (w *workspace) storesContent(stores []platform.Storage, group domain.ID) content {
+	guide := "云端网盘：独立于单台服务器，关机/释放/删卡均不丢；开卡后按机型自动挂载到服务器内，适合放数据集与长期权重。"
+	if group != "" {
+		guide = "项目云端网盘（项目 " + string(group) + "）：项目成员共用，开卡选择该项目时自动挂载。"
+	}
+	v := content{
+		facts: []string{guide},
+		empty: "当前账号没有可浏览的云端网盘空间。",
+	}
+	if len(stores) > 0 {
+		v.rows = append(v.rows, sectionHeader("stores-list", fmt.Sprintf("云端网盘空间（%d 个）", len(stores))))
+	}
+	for _, s := range stores {
+		key := s.URLPath
+		if key == "" {
+			key = s.Name
+		}
+		if key == "" {
+			continue
+		}
+		title := s.Name
+		if title == "" {
+			title = key
+		}
+		var parts []string
+		if s.IsWorkDir {
+			parts = append(parts, "默认工作区")
+		}
+		if s.HomePath != "" {
+			parts = append(parts, "挂载路径 "+s.HomePath)
+		}
+		parts = append(parts, "回车浏览、上传与下载")
+		location := platform.StoragePath{Store: key, GroupID: group}
+		homePath := s.HomePath
+		v.rows = append(v.rows, navLink(key, title, strings.Join(parts, " · "), cmdline(storageCommand("ls", location)...), func() { w.directoryWithMount(location, title, homePath) }))
+	}
+	return v
+}
+
 func (w *workspace) projectStores(group domain.ID) {
-	title := "持久存储（网盘）"
+	title := "云端网盘（持久存储）"
 	if group != "" {
 		title = "项目存储 · " + string(group)
 	}
 	w.push(queryPage(w, title, "bupt compute storage stores", "data.config", nil, true, func(stores []platform.Storage) content {
-		v := content{empty: "当前账号没有可浏览的存储空间。"}
-		for _, s := range stores {
-			key := s.URLPath
-			if key == "" {
-				key = s.Name
-			}
-			if key == "" {
-				continue
-			}
-			title := s.Name
-			if title == "" {
-				title = key
-			}
-			detail := "打开根目录"
-			if s.IsWorkDir {
-				detail += " · 工作空间"
-			}
-			location := platform.StoragePath{Store: key, GroupID: group}
-			v.rows = append(v.rows, navLink(key, title, detail, cmdline(storageCommand("ls", location)...), func() { w.directory(location, title) }))
-		}
-		return v
+		return w.storesContent(stores, group)
 	}))
 }
 func storageBindings(location platform.StoragePath, paths ...string) []string {
@@ -79,12 +99,29 @@ func storageCommand(op string, location platform.StoragePath, paths ...string) [
 	return append([]string{"compute", "storage", op}, storageBindings(location, paths...)...)
 }
 func (w *workspace) directory(dir platform.StoragePath, title string) {
+	w.directoryWithMount(dir, title, "")
+}
+func (w *workspace) directoryWithMount(dir platform.StoragePath, title, homePath string) {
 	cmd := cmdline(storageCommand("ls", dir, dir.Path)...)
 	p := queryPage(w, title, cmd, "data.list", dir, true, func(files []platform.File) content {
-		v := content{facts: []string{dir.Store + " / " + dir.Path}}
-		if dir.GroupID != "" {
-			v.facts = append(v.facts, "项目 "+string(dir.GroupID))
+		loc := dir.Store
+		if dir.Path != "" {
+			loc += " / " + dir.Path
+		} else {
+			loc += " / （根目录）"
 		}
+		facts := []string{"网盘位置  " + loc}
+		if homePath != "" {
+			mount := homePath
+			if dir.Path != "" {
+				mount = path.Join(homePath, dir.Path)
+			}
+			facts = append(facts, "服务器内挂载参考  "+mount+"（新建服务器后可按此目录读取）")
+		}
+		if dir.GroupID != "" {
+			facts = append(facts, "所属项目  "+string(dir.GroupID))
+		}
+		v := content{facts: facts}
 		files = slices.Clone(files)
 		slices.SortStableFunc(files, func(a, b platform.File) int {
 			if a.IsDir != b.IsDir {
@@ -95,6 +132,7 @@ func (w *workspace) directory(dir platform.StoragePath, title string) {
 			}
 			return strings.Compare(a.Name, b.Name)
 		})
+		var entries []row
 		for _, f := range files {
 			if !validFileName(f.Name) {
 				continue
@@ -102,23 +140,26 @@ func (w *workspace) directory(dir platform.StoragePath, title string) {
 			child := dir
 			child.Path = path.Join(dir.Path, f.Name)
 			if f.IsDir {
-				v.rows = append(v.rows, navLink(f.Name, f.Name+"/", "目录", cmdline(storageCommand("ls", child, child.Path)...), func() { w.directory(child, f.Name) }))
+				entries = append(entries, navLink(f.Name, f.Name+"/", "目录", cmdline(storageCommand("ls", child, child.Path)...), func() { w.directoryWithMount(child, f.Name, homePath) }))
 				continue
 			}
 			size := formatByteSize(f.Size)
 			if f.Modified != "" {
 				size += " · " + computeTime(f.Modified)
 			}
-			v.rows = append(v.rows, navLink(f.Name, f.Name, size, cmdline(storageCommand("pull", child, child.Path, "LOCAL")...), func() { w.fileDetails(child, f) }))
+			entries = append(entries, navLink(f.Name, f.Name, size, cmdline(storageCommand("pull", child, child.Path, "LOCAL")...), func() { w.fileDetails(child, f) }))
 		}
-		if len(v.rows) == 0 {
-			v.facts = append(v.facts, "此目录为空。")
+		if len(entries) > 0 {
+			v.rows = append(v.rows, sectionHeader("dir-entries", fmt.Sprintf("目录内容（%d 项）", len(entries))))
+			v.rows = append(v.rows, entries...)
+		} else {
+			v.facts = append(v.facts, "当前目录为空，可直接上传文件或新建子目录。")
 		}
 		if !w.Cached {
 			v.rows = append(v.rows,
 				sectionHeader("dir-actions", "目录操作"),
-				link("action/mkdir", "新建目录…", "在当前目录中创建子目录", cmdline(storageCommand("mkdir", dir)...), func() { w.createDirectory(dir) }),
-				link("action/push", "上传文件…", "选择本地文件和目标文件名", cmdline(storageCommand("push", dir)...), func() { w.uploadFile(dir) }),
+				primaryLink("action/push", "上传文件到此目录…", "从本机上传大文件/数据集（支持断点续传）", cmdline(storageCommand("push", dir)...), func() { w.uploadFile(dir) }),
+				link("action/mkdir", "新建子目录…", "在当前位置创建新文件夹", cmdline(storageCommand("mkdir", dir)...), func() { w.createDirectory(dir) }),
 			)
 			if dir.Path != "" {
 				v.rows = append(v.rows, w.storageActions(dir)...)
@@ -131,20 +172,27 @@ func (w *workspace) directory(dir platform.StoragePath, title string) {
 func (w *workspace) fileDetails(location platform.StoragePath, f platform.File) {
 	cmd := cmdline(storageCommand("pull", location, location.Path, "LOCAL")...)
 	show := func(f platform.File) content {
-		c := content{facts: []string{location.Store + " / " + location.Path, "大小  " + formatByteSize(f.Size)}}
+		c := content{rows: []row{
+			sectionHeader("file-info", "文件信息"),
+			info("网盘路径", location.Store+" / "+location.Path),
+			info("文件大小", formatByteSize(f.Size)),
+		}}
 		if f.Modified != "" {
-			c.facts = append(c.facts, "修改时间  "+computeTime(f.Modified))
+			c.rows = append(c.rows, info("修改时间", computeTime(f.Modified)))
 		}
 		if !w.Cached {
-			c.rows = append(c.rows, link("get", "下载到本机…", "指定本地保存路径", cmd, func() {
-				w.edit("本地目标文件", f.Name, func(dest string) error {
-					if strings.TrimSpace(dest) == "" || dest == "-" {
-						return fmt.Errorf("请输入文件路径")
-					}
-					w.terminalReview("下载文件", location.Path+" → "+dest, storageCommand("pull", location, location.Path, dest), TerminalAction{Name: "compute storage pull", Args: []string{location.Path, dest}, Options: map[string]string{"store": location.Store, "group-id": string(location.GroupID)}})
-					return nil
-				})
-			}))
+			c.rows = append(c.rows,
+				sectionHeader("file-actions", "文件操作"),
+				primaryLink("get", "下载到本机…", "指定本地保存路径并开始下载", cmd, func() {
+					w.edit("本地保存路径", f.Name, func(dest string) error {
+						if strings.TrimSpace(dest) == "" || dest == "-" {
+							return fmt.Errorf("请输入文件路径")
+						}
+						w.terminalReview("下载文件", location.Path+" → "+dest, storageCommand("pull", location, location.Path, dest), TerminalAction{Name: "compute storage pull", Args: []string{location.Path, dest}, Options: map[string]string{"store": location.Store, "group-id": string(location.GroupID)}})
+						return nil
+					})
+				}),
+			)
 			c.rows = append(c.rows, w.storageActions(location)...)
 		}
 		return c
@@ -167,23 +215,47 @@ func (w *workspace) fileDetails(location platform.StoragePath, f platform.File) 
 }
 func (w *workspace) createDirectory(dir platform.StoragePath) {
 	w.edit("新目录名", "", func(name string) error {
+		name = strings.TrimSpace(name)
 		if !validFileName(name) {
-			return fmt.Errorf("请输入单个目录名称")
+			return fmt.Errorf("请输入单个目录名称（不能包含 /）")
 		}
-		w.contextAction("新建目录", "", []string{"compute", "storage", "mkdir"}, storageBindings(dir, path.Join(dir.Path, name))...).open()
+		target := path.Join(dir.Path, name)
+		params := map[string]any{"action": "mkdir", "store": dir.Store, "path": target, "wait": false}
+		if dir.GroupID != "" {
+			params["group_id"] = string(dir.GroupID)
+		}
+		w.reviewForm(
+			formRequest{method: "data.edit", params: params, command: storageCommand("mkdir", dir, target)},
+			true,
+			"新建目录",
+			"存储空间  "+dir.Store,
+			"新建路径  "+target,
+		)
 		return nil
 	})
 }
 func (w *workspace) uploadFile(dir platform.StoragePath) {
 	w.edit("本机文件路径", "", func(local string) error {
-		if strings.TrimSpace(local) == "" || local == "-" {
-			return fmt.Errorf("请输入文件路径")
+		local = strings.TrimSpace(local)
+		if local == "" || local == "-" {
+			return fmt.Errorf("请输入本机文件路径")
 		}
-		w.edit("存储中的文件名", filepath.Base(local), func(name string) error {
+		w.edit("上传到网盘后的文件名", filepath.Base(local), func(name string) error {
+			name = strings.TrimSpace(name)
 			if !validFileName(name) {
-				return fmt.Errorf("请输入单个文件名")
+				return fmt.Errorf("请输入单个文件名（不能包含 /）")
 			}
-			w.contextAction("上传文件", "", []string{"compute", "storage", "push"}, storageBindings(dir, local, path.Join(dir.Path, name))...).open()
+			target := path.Join(dir.Path, name)
+			opts := map[string]string{"store": dir.Store}
+			if dir.GroupID != "" {
+				opts["group-id"] = string(dir.GroupID)
+			}
+			w.terminalReview(
+				"上传文件到云端网盘",
+				local+" → "+dir.Store+" / "+target,
+				storageCommand("push", dir, local, target),
+				TerminalAction{Name: "compute storage push", Args: []string{local, target}, Options: opts},
+			)
 			return nil
 		})
 		return nil
@@ -195,32 +267,93 @@ func validFileName(name string) bool {
 }
 
 func (w *workspace) storageActions(location platform.StoragePath) []row {
-	return []row{
-		w.contextAction("重命名…", "修改此文件或目录的名称", []string{"compute", "storage", "rename"}, storageBindings(location, location.Path)...),
-		w.contextAction("删除…", "输入原名称确认删除", []string{"compute", "storage", "rm"}, storageBindings(location, location.Path)...),
+	baseName := path.Base(location.Path)
+	renameRow := link("action/compute/storage/rename", "重命名…", "输入新名称并确认", cmdline(storageCommand("rename", location, location.Path)...), func() {
+		w.edit("输入新名称（原名 "+baseName+"）", baseName, func(newName string) error {
+			newName = strings.TrimSpace(newName)
+			if !validFileName(newName) {
+				return fmt.Errorf("请输入单个新名称（不能包含 /）")
+			}
+			params := map[string]any{"action": "rename", "store": location.Store, "path": location.Path, "new_name": newName, "wait": false}
+			if location.GroupID != "" {
+				params["group_id"] = string(location.GroupID)
+			}
+			w.reviewForm(
+				formRequest{method: "data.edit", params: params, command: storageCommand("rename", location, location.Path, newName)},
+				true,
+				"重命名",
+				"存储空间  "+location.Store,
+				"原路径  "+location.Path,
+				"新名称  "+newName,
+			)
+			return nil
+		})
+	})
+	removeRow := dangerLink("action/compute/storage/rm", "删除…", "需输入原名称确认删除（不可恢复）", cmdline(storageCommand("rm", location, location.Path)...), func() {
+		w.edit("输入原名称 "+baseName+" 确认删除", "", func(confirm string) error {
+			if strings.TrimSpace(confirm) != baseName {
+				return fmt.Errorf("名称不匹配，请输入 %s", baseName)
+			}
+			params := map[string]any{"action": "remove", "store": location.Store, "path": location.Path, "confirm": baseName, "wait": false}
+			if location.GroupID != "" {
+				params["group_id"] = string(location.GroupID)
+			}
+			w.reviewForm(
+				formRequest{method: "data.edit", params: params, command: storageCommand("rm", location, location.Path)},
+				true,
+				"删除网盘文件",
+				"存储空间  "+location.Store,
+				"删除路径  "+location.Path,
+				"注意：删除后无法恢复。",
+			)
+			return nil
+		})
+	})
+	return []row{renameRow, removeRow}
+}
+
+func (w *workspace) transferTargetsContent() content {
+	v := content{
+		facts: []string{"通过 SSH 直接在本机与运行中服务器之间互传文件（适合代码与小文件；写入服务器本地盘仅该机可见，大数据集建议放云端网盘）。"},
+		empty: "当前没有可连接的运行中服务器。在「2 算力服务器」启动并准备好 SSH 后即可直传文件。",
 	}
+	var targetRows []row
+	for _, route := range w.report.Routes {
+		if route.State != "ready" {
+			continue
+		}
+		id := string(route.InstanceID)
+		node := string(route.NodeID)
+		name := route.Name
+		targetRows = append(targetRows, navLink(id+"/"+node, name, "节点 "+node+" · "+label(route.Kind)+" · 回车上传或下载", cmdline("cp", "--node", node, "LOCAL", id+":PATH"), func() {
+			w.local(name+" · 服务器直传", "bupt cp --help", func() content {
+				c := content{rows: []row{
+					sectionHeader("cp-paths", "服务器目录参考"),
+					info("默认目录", "~/ （用户主目录，适合放训练脚本和代码）"),
+				}}
+				if inst, ok := w.instance(domain.ID(id)); ok {
+					for _, mount := range instanceStoragePaths(inst) {
+						c.rows = append(c.rows, info("已挂载存储", mount))
+					}
+				}
+				c.rows = append(c.rows,
+					sectionHeader("cp-ops", "文件传输"),
+					primaryLink("push", "上传文件到服务器", "本机 → 服务器指定路径", cmdline("cp", "--node", node, "LOCAL", id+":PATH"), func() { w.copyForm(id, node, true, nil) }),
+					navLink("pull", "从服务器下载文件", "服务器指定路径 → 本机", cmdline("cp", "--node", node, id+":PATH", "LOCAL"), func() { w.copyForm(id, node, false, nil) }),
+				)
+				return c
+			})
+		}))
+	}
+	if len(targetRows) > 0 {
+		v.rows = append(v.rows, sectionHeader("cp-targets", fmt.Sprintf("可直传的运行中服务器（%d 台）", len(targetRows))))
+		v.rows = append(v.rows, targetRows...)
+	}
+	return v
 }
 
 func (w *workspace) transferTargets() {
-	w.local("服务器传文件", "bupt cp --help", func() content {
-		v := content{empty: "当前没有可连接的运行中服务器。在「2 算力服务器」启动并准备好 SSH 后即可传文件。"}
-		for _, route := range w.report.Routes {
-			if route.State != "ready" {
-				continue
-			}
-			id := string(route.InstanceID)
-			node := string(route.NodeID)
-			v.rows = append(v.rows, navLink(id+"/"+node, route.Name, "节点 "+node+" · "+label(route.Kind), cmdline("cp", "--node", node, "LOCAL", id+":PATH"), func() {
-				w.local(route.Name+" · 传文件", "bupt cp --help", func() content {
-					return content{rows: []row{
-						link("push", "上传文件到服务器", "本机 → 服务器", cmdline("cp", "--node", node, "LOCAL", id+":PATH"), func() { w.copyForm(id, node, true, nil) }),
-						link("pull", "从服务器下载文件", "服务器 → 本机", cmdline("cp", "--node", node, id+":PATH", "LOCAL"), func() { w.copyForm(id, node, false, nil) }),
-					}}
-				})
-			}))
-		}
-		return v
-	})
+	w.local("服务器直传", "bupt cp --help", w.transferTargetsContent)
 }
 func (w *workspace) uploadToInstance(i domain.Instance) {
 	origin := w.current()

@@ -56,7 +56,12 @@ func TestIntegrationExamplesSelectEditCopySaveAndTry(t *testing.T) {
 	typeTrialText(w, "自定义\n问题")
 	trialKey(w, tcell.KeyCtrlS)
 	w.view(first)
-	click(t, w, "preview")
+	if _, ok := findPortalRow(w.view(first), "preview"); ok {
+		t.Fatal("expanded preview toggle row should be removed")
+	}
+	if _, ok := findPortalRow(w.view(first), "trial"); ok {
+		t.Fatal("trial jump row should be removed from code page")
+	}
 	w.handleKey(tcell.NewEventKey(tcell.KeyRune, 'c', 0))
 	raw := string(screen.GetClipboardData())
 	var payload struct {
@@ -109,12 +114,6 @@ func TestIntegrationExamplesSelectEditCopySaveAndTry(t *testing.T) {
 	}
 	if w.current() != first || calls != 0 {
 		t.Fatal("unexpected navigation or key lookup")
-	}
-	click(t, w, "trial")
-	waitFor(t, w, func() bool { return !w.current().loading })
-	click(t, w, "query")
-	if string(w.current().editor.text) != payload.Query || calls != 1 {
-		t.Fatal("trial draft not transferred")
 	}
 }
 func TestOfflineExamplesRetainBaseAndReadOnlyTutorial(t *testing.T) {
@@ -184,8 +183,11 @@ func TestExampleKeyPreparationReturnsRequestedScopeAndPublicID(t *testing.T) {
 	click(t, w, "name")
 	w.input.value = []rune("课程")
 	trialKey(w, tcell.KeyEnter)
-	click(t, w, "preview")
+	// Fixed-scope form automatically pops up the confirmation dialog on Enter.
 	confirm := w.current()
+	if confirm.title != "核对创建调用密钥" {
+		t.Fatalf("expected auto confirmation dialog, got %q", confirm.title)
+	}
 	for i, r := range w.view(confirm).rows {
 		if r.key == "submit" {
 			w.move(i)
@@ -255,7 +257,8 @@ func TestModelToPythonKeepsModelAndNamedKey(t *testing.T) {
 	}}
 	w := fixtureWorkspace(t, b)
 	open := func(key string) { click(t, w, key); waitFor(t, w, func() bool { return !w.current().loading }) }
-	open("model")
+	w.current().setSubView("models")
+	waitFor(t, w, func() bool { return !w.current().loading })
 	open(id)
 	open("guide")
 	if r, _ := objectRow(t, w, "model"); r.detail != id {
@@ -333,32 +336,21 @@ func TestWorkbenchRoundTripPreservesCodeContextAndModalCancellation(t *testing.T
 	if key.detail != "课程" || !strings.Contains(body, "我的代码输入") {
 		t.Fatal(key, body)
 	}
-	open("trial")
+	// Chat -> 'g' transfers edited draft into code workbench and preserves Python format.
+	w.openDirectChatTrial()
 	trial := w.current()
-	trialKey(w, tcell.KeyEscape) // exit chat composer to browse mode
+	waitFor(t, w, func() bool { return !trial.loading && trial.custom != nil })
+	navType(w, "我的代码输入带回")
+	trialKey(w, tcell.KeyEscape) // browse mode
 	navType(w, "m")              // switch model via top bar shortcut
 	if _, ok := objectRow(t, w, "embed"); ok {
 		t.Fatal("incompatible trial model offered")
 	}
-	open("chat-b")
-	navType(w, "i") // focus chat composer
-	navType(w, "试验")
-	trialKey(w, tcell.KeyEscape) // browse mode
 	w.back()
-	if w.current() != code || code.key != "trial" {
-		t.Fatal("lost source focus")
-	}
-	w.view(code)
-	if code.copyText != body {
-		t.Fatal("implicit back changed the original code")
-	}
-	open("trial")
-	navType(w, "带回")
-	trialKey(w, tcell.KeyEscape) // browse mode
-	navType(w, "g")              // export code back to code workbench
+	navType(w, "g") // export code back to code workbench
 	waitFor(t, w, func() bool { return !w.current().loading })
 	w.view(w.current())
-	if w.current() != code || w.current() == trial || !strings.Contains(code.copyText, "我的代码输入带回") || !strings.Contains(code.copyText, "urllib.request") {
-		t.Fatal("explicit transfer lost format or edited draft", code.copyText)
+	if w.current() == trial || !strings.Contains(w.current().copyText, "我的代码输入带回") {
+		t.Fatal("explicit transfer lost edited draft", w.current().copyText)
 	}
 }

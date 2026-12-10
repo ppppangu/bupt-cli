@@ -16,7 +16,7 @@ import (
 
 var stateLabels = map[string]string{
 	"authenticated": "已登录", "expired": "已过期", "blocked_by_gateway": "等待 WebVPN", "not_checked": "未检查", "unknown": "未知", "action_required": "需要认证",
-	"running": "运行中", "ssh_preparing": "正在验证 SSH", "create_pending": "创建待核对", "reserve_queuing": "等待分配算力", "restoring": "正在分配算力", "queuing": "正在排队", "restart_failed": "重启待处理", "starting": "启动中", "stopping": "停止中", "stopped": "已停止", "ready": "就绪", "released": "已释放", "allocated": "已分配", "preparing": "准备中", "pending": "等待中", "failed": "失败", "complete": "完成", "completed": "完成", "cancelled": "已取消", "rejected": "已拒绝", "uncertain": "待核对", "cleanup_pending": "等待清理", "approved": "已批准", "pending_approval": "等待审批", "session": "实例周期", "allocation": "资源申请", "job": "后台作业", "direct": "直连", "relay": "中继", "release": "停止并释放资源", "stop": "只停止", "none": "保留资源", "delete": "永久删除", "ip_changed": "出口 IP 已变化",
+	"running": "运行中", "ssh_preparing": "正在验证 SSH", "create_pending": "创建待核对", "reserve_queuing": "等待分配算力", "restoring": "正在分配算力", "queuing": "正在排队", "restart_failed": "重启待处理", "starting": "启动中", "stopping": "停止中", "stopped": "已停止", "ready": "就绪", "released": "已释放", "allocated": "已分配", "preparing": "准备中", "pending": "等待中", "failed": "失败", "complete": "完成", "completed": "完成", "cancelled": "已取消", "rejected": "已拒绝", "uncertain": "待核对", "cleanup_pending": "等待清理", "approved": "已批准", "pending_approval": "等待审批", "session": "服务器周期", "allocation": "资源申请", "job": "后台任务", "direct": "直连", "relay": "中继", "release": "停止并释放算力", "stop": "仅停机（继续计费）", "none": "保留运行", "delete": "永久删除", "ip_changed": "出口 IP 已变化",
 }
 
 func label(s string) string {
@@ -93,18 +93,18 @@ func (w *workspace) openArea(a navigation.Area) {
 			w.switchTab(tabAPI)
 		case "compute":
 			w.switchTab(tabCompute)
-			if w.current().setComputeSub != nil {
-				w.current().setComputeSub("instances")
+			if w.current().setSubView != nil {
+				w.current().setSubView("instances")
 			}
 		case "work":
 			w.switchTab(tabCompute)
-			if w.current().setComputeSub != nil {
-				w.current().setComputeSub("jobs")
+			if w.current().setSubView != nil {
+				w.current().setSubView("jobs")
 			}
 		case "resources":
 			w.switchTab(tabCompute)
-			if w.current().setComputeSub != nil {
-				w.current().setComputeSub("catalog")
+			if w.current().setSubView != nil {
+				w.current().setSubView("catalog")
 			}
 		case "files":
 			w.switchTab(tabStorage)
@@ -167,11 +167,12 @@ func instanceComputeState(i domain.Instance) string {
 }
 
 func (w *workspace) instances() content {
-	v := content{split: true, empty: "当前账号暂无服务器。按 n 新建一台 GPU/CPU 服务器。"}
+	v := content{split: true, empty: "当前账号暂无服务器。开卡后会分配 GPU/CPU 并开始计费，用完记得「停止并释放算力」即可停计费。"}
 	if w.hasReport && !w.report.SnapshotAvailable && w.report.Source != "live" && len(w.report.Instances) == 0 {
 		v.empty = "尚无服务器状态，请先到「5 " + navigation.AccountTitle + "」登录学校账号。"
 	}
 	now := time.Now()
+	var serverRows []row
 	for _, i := range w.report.Instances {
 		title := i.Name
 		if alias := w.instanceName(i); alias != title {
@@ -193,15 +194,14 @@ func (w *workspace) instances() content {
 			}
 		}
 		r := navLink(string(i.ID), title, strings.Join(detail, " · "), cmdline("compute", "instance", "show", string(i.ID)), func() { w.instancePage(i.ID) })
-		r.preview = []string{"实例 " + string(i.ID), "状态 " + label(i.State) + " · " + res}
+		r.preview = []string{"服务器 ID " + string(i.ID), "状态 " + label(i.State) + " · " + res}
 		if len(i.Nodes) > 0 {
 			if spec := resourceSummary(i.Nodes[0].Resources); spec != "" {
-				r.detail += " · " + spec
+				r.preview = append(r.preview, "配置 "+spec)
 			}
 		}
 		if rate := dailyRate(i.Meta); rate != "" {
-			r.detail += " · " + rate + " 积分/天"
-			r.preview = append(r.preview, "日价 "+rate+" 积分")
+			r.preview = append(r.preview, "日价 "+rate+" 积分/天")
 		}
 		if !i.ExpiresAt.IsZero() {
 			r.preview = append(r.preview, "平台预留到期 "+moment(i.ExpiresAt))
@@ -216,27 +216,38 @@ func (w *workspace) instances() content {
 			}
 			r.preview = append(r.preview, "节点 "+node)
 		}
-		v.rows = append(v.rows, r)
+		serverRows = append(serverRows, r)
 	}
-	targets := w.sshTargets().rows
-	if len(targets) == 1 {
-		v.rows = append(v.rows, targets[0])
-	} else if len(targets) > 1 {
-		v.rows = append(v.rows, navLink("ssh/choose", "选择 SSH 连接", fmt.Sprintf("%d 个就绪节点", len(targets)), "bupt compute instance", func() { w.picker("选择 SSH 连接", w.sshTargets) }))
+	if len(serverRows) > 0 {
+		v.rows = append(v.rows, sectionHeader("servers-list", fmt.Sprintf("我的服务器（%d 台）", len(serverRows))))
+		v.rows = append(v.rows, serverRows...)
 	}
+	var quickRows []row
 	for _, r := range w.report.Runs {
 		if awaitingInstance(r) {
-			v.rows = append(v.rows, navLink("pending/"+r.ID, "申请进度 · "+r.Name, label(r.State), cmdline("status", r.ID), func() {
-				w.instanceWorkspace("", r.Name, &instanceOperation{id: r.ID, label: "创建实例", method: "instance.create"})
+			quickRows = append(quickRows, navLink("pending/"+r.ID, "申请进度 · "+r.Name, label(r.State), cmdline("status", r.ID), func() {
+				w.instanceWorkspace("", r.Name, &instanceOperation{id: r.ID, label: "新建服务器", method: "instance.create"})
 				w.refreshStatus(false)
 			}))
 		}
 	}
+	targets := w.sshTargets().rows
+	if len(targets) == 1 {
+		quickRows = append(quickRows, targets[0])
+	} else if len(targets) > 1 {
+		quickRows = append(quickRows, navLink("ssh/choose", "快捷 SSH 连接", fmt.Sprintf("%d 个就绪节点", len(targets)), "bupt compute instance", func() { w.picker("选择 SSH 连接", w.sshTargets) }))
+	}
 	if !w.Cached {
-		if len(v.rows) == 0 {
+		if len(serverRows) == 0 && len(quickRows) == 0 {
 			v.facts = append(v.facts, v.empty)
 		}
-		v.rows = append(v.rows, navLink("new", "新建服务器", "选机型镜像，核对日价与到期动作", "bupt compute catalog", w.chooseTemplate))
+		newRow := primaryLink("new", "新建服务器", "选机型并查看实时日价，设置时长与到期自动释放（快捷键 n）", "bupt compute catalog", w.chooseTemplate)
+		newRow.forward = true
+		quickRows = append(quickRows, newRow)
+	}
+	if len(quickRows) > 0 {
+		v.rows = append(v.rows, sectionHeader("servers-quick", "快捷操作"))
+		v.rows = append(v.rows, quickRows...)
 	}
 	return v
 }
@@ -396,6 +407,8 @@ func (w *workspace) instanceContent(p *page) content {
 	op := p.tracking
 	var issue feedback.Incident
 	var progress []string
+	var lastTaskID, lastErrCode string
+	var runFailed bool
 	outstanding := false
 	expectInstance := false
 	if op != nil {
@@ -414,6 +427,10 @@ func (w *workspace) instanceContent(p *page) content {
 					if t.Result != nil && t.Result.Code != 0 {
 						code = fmt.Sprintf("TASK_%d", t.Result.Code)
 					}
+					lastErrCode = code
+					if hint := explainTaskError(code); hint != "" {
+						progress = append(progress, hint)
+					}
 					issue = feedback.Incident{Operation: op.method, Code: code, State: t.State, TaskID: t.ID, Time: t.UpdatedAt}
 				}
 			}
@@ -428,13 +445,19 @@ func (w *workspace) instanceContent(p *page) content {
 						p.command = cmdline("compute", "instance", "show", string(r.InstanceID))
 					}
 					state = label(r.State)
+					runFailed = r.State == "failed"
+					lastTaskID = r.LastTaskID
 					outstanding = active(r) && !slices.Contains([]string{"ready", "running", "allocated"}, r.State)
 					expectInstance = active(r)
 					if p.instanceID == "" && active(r) {
 						outstanding = true
 					}
 					if r.LastError != "" {
+						lastErrCode = r.LastError
 						progress = append(progress, "诊断  "+r.LastError)
+						if hint := explainTaskError(r.LastError); hint != "" {
+							progress = append(progress, hint)
+						}
 						issue = feedback.Incident{Operation: op.method, Code: r.LastError, State: r.State, RunID: r.ID, TaskID: r.LastTaskID, Time: r.UpdatedAt}
 					}
 					break
@@ -448,14 +471,26 @@ func (w *workspace) instanceContent(p *page) content {
 	i, ok := w.instance(id)
 	if !ok {
 		p.watch = !w.Cached && (outstanding || expectInstance)
+		rows := []row{}
 		if op != nil && op.method == "instance.delete" && op.record.State == "complete" && w.report.Source == "live" {
 			progress = append(progress, "学校已确认销毁实例及磁盘。")
 		} else if op != nil && (outstanding || expectInstance) {
 			progress = append(progress, "正在等待学校更新实例状态。")
+		} else if op != nil && (op.method == "instance.create" || op.method == "instance.clone") && (runFailed || lastErrCode != "") {
+			progress = append(progress, "学校平台未创建此服务器，请先检查配额与已有服务器。")
+			if lastTaskID != "" {
+				tid := lastTaskID
+				rows = append(rows, navLink("task-detail", "查看平台操作回执", tid, cmdline("compute", "task", "show", tid), func() { w.taskPage(tid) }))
+			}
+			rows = append(rows, navLink("check-quota", "查看我的算力配额", "核对实例数量与 GPU/CPU/内存上限", "bupt compute quota", w.quotas))
+			if !w.Cached {
+				rows = append(rows, navLink("req-quota", "申请提高算力配额…", "向学校提交实例或算力提额申请", "bupt compute quota request", w.quotaRequests))
+			}
 		} else {
 			progress = append(progress, "当前快照中没有此实例。")
 		}
-		return content{facts: progress, incident: issue, rows: []row{link("refresh", "刷新实例状态", "", "", w.refresh)}}
+		rows = append(rows, link("refresh", "刷新实例状态", "", "", w.refresh))
+		return content{facts: progress, incident: issue, rows: rows}
 	}
 	if i.Name != "" {
 		p.title = i.Name
@@ -495,26 +530,46 @@ func (w *workspace) instanceContent(p *page) content {
 	}
 	p.watch = !w.Cached && (outstanding || slices.Contains([]string{"starting", "stopping", "pending_approval", "queuing", "queued", "restoring"}, i.State))
 	sshState := w.instanceSSHState(i)
-	v := content{incident: issue, facts: []string{fmt.Sprintf("%s   ·   %s   ·   SSH %s", label(i.State), instanceComputeState(i), label(sshState)), "实例 " + string(i.ID) + "   ·   逻辑名 " + w.instanceName(i)}}
+	v := content{incident: issue, facts: []string{fmt.Sprintf("%s   ·   %s   ·   SSH %s", label(i.State), instanceComputeState(i), label(sshState))}}
 	v.facts = append(progress, v.facts...)
+	run := w.instanceRun(i)
+	v.rows = append(v.rows,
+		sectionHeader("server-info", "服务器信息"),
+		info("服务器 ID", string(i.ID)+" · 逻辑名 "+w.instanceName(i)),
+	)
+	if len(i.Nodes) > 0 {
+		specLine := resourceSummary(i.Nodes[0].Resources)
+		if rate := dailyRate(i.Meta); rate != "" {
+			if specLine != "" {
+				specLine += " · "
+			}
+			specLine += rate + " 积分/天"
+		}
+		if specLine != "" {
+			v.rows = append(v.rows, info("配置与日价", specLine))
+		}
+	}
 	if i.Health != "" {
-		v.facts = append(v.facts, "健康状态  "+label(i.Health))
+		v.rows = append(v.rows, info("健康状态", label(i.Health)))
 	}
 	if !i.ExpiresAt.IsZero() {
-		v.facts = append(v.facts, "平台预留到期  "+moment(i.ExpiresAt))
+		v.rows = append(v.rows, info("平台预留到期", moment(i.ExpiresAt)))
 	}
-	run := w.instanceRun(i)
 	if run != nil {
 		if !run.CreatedAt.IsZero() {
 			v.rows = append(v.rows, info("托管开始", moment(run.CreatedAt)))
 		}
-		v.facts = append(v.facts, runDeadline(*run))
+		v.rows = append(v.rows, info("托管截止", runDeadline(*run)))
+	}
+	if mounts := instanceStoragePaths(i); len(mounts) > 0 {
+		v.rows = append(v.rows, info("挂载磁盘/网盘", strings.Join(mounts, " · ")))
 	}
 	var connectRows, workRows, lifeRows, inspectRows []row
 	if !w.Cached {
 		if i.State == "running" || sshState == "ready" {
 			sshList := w.sshRows(i, w.report.Routes, "")
 			if len(sshList) > 0 {
+				sshList[0].kind = rowPrimary
 				sshList[0] = withHotkey(sshList[0], 's')
 			}
 			connectRows = append(connectRows, sshList...)
@@ -526,7 +581,7 @@ func (w *workspace) instanceContent(p *page) content {
 				for _, svc := range n.Services {
 					if svc.Healthy && svc.InnerPort > 0 && svc.InnerPort <= 65535 && slices.Contains([]string{"jupyter", "jupyterhub", "code-server", "vscode", "webide"}, strings.ToLower(svc.Name)) {
 						args := []string{"forward", "--node", string(n.ID), "--", string(i.ID), strconv.Itoa(svc.InnerPort)}
-						fwd := link("ide/"+string(n.ID)+"/"+string(svc.ID), "转发 "+svc.Name+" 到本机", n.Name+" · 在浏览器使用终端显示的本机端口", cmdline(args...), func() {
+						fwd := link("ide/"+string(n.ID)+"/"+string(svc.ID), "转发 "+svc.Name+" 到本机", n.Name+" · 在浏览器打开终端显示的本机地址", cmdline(args...), func() {
 							w.foreground(TerminalAction{Name: "forward", Args: []string{string(i.ID), strconv.Itoa(svc.InnerPort)}, Options: map[string]string{"node": string(n.ID)}})
 						})
 						fwd.verb = "转发"
@@ -540,16 +595,19 @@ func (w *workspace) instanceContent(p *page) content {
 			}
 			if sshState == "ready" {
 				if !ideHotkeyUsed && len(i.Nodes) == 1 && i.Nodes[0].ID != "" {
-					fwd := withHotkey(w.contextAction("本地端口转发", "把 Jupyter / TensorBoard 等端口映射到本机", []string{"forward"}, "--node="+string(i.Nodes[0].ID), string(id)), 'f')
+					nodeID := string(i.Nodes[0].ID)
+					fwd := withHotkey(link("forward", "转发端口到本机", "输入端口号（如 8888 / 6006）直接映射到本机", cmdline("forward", "--node", nodeID, "--", string(id), "PORT"), func() {
+						w.promptPortForward(string(id), nodeID)
+					}), 'f')
 					fwd.verb = "转发"
 					connectRows = append(connectRows, fwd)
 				}
-				up := withHotkey(link("upload", "上传文件到此服务器", "本机 → 服务器", cmdline("cp", "LOCAL", string(id)+":PATH"), func() { w.uploadToInstance(i) }), 'u')
+				up := withHotkey(link("upload", "上传文件到此服务器", "本机 → 服务器本地盘（大数据集建议放云端网盘）", cmdline("cp", "LOCAL", string(id)+":PATH"), func() { w.uploadToInstance(i) }), 'u')
 				up.verb = "上传"
 				connectRows = append(connectRows, up)
 			}
 			if i.Managed {
-				jobRow := withHotkey(navLink("job", "提交后台任务", "沿用本轮运行时限，断网不中断", cmdline("compute", "job", "run", "--instance", string(id), "--", "COMMAND"), func() { w.jobForm(i) }), 't')
+				jobRow := withHotkey(navLink("job", "提交后台任务", "输入一行命令后台运行，断网不中断", cmdline("compute", "job", "run", "--instance", string(id), "--", "COMMAND"), func() { w.jobForm(i) }), 't')
 				jobRow.verb = "提任务"
 				workRows = append(workRows, jobRow)
 			}
@@ -582,7 +640,7 @@ func (w *workspace) instanceContent(p *page) content {
 	w.lifecycleRows(&lifeContent, i)
 	lifeRows = append(lifeRows, lifeContent.rows...)
 	if !w.Cached && i.State == "stopped" && !i.Reserved {
-		del := dangerLink("delete", "永久删除服务器及磁盘…", "彻底清除磁盘数据，需输入名称确认", cmdline("instance", "delete", string(id)), func() { w.deleteReview(i) })
+		del := dangerLink("delete", "永久删除服务器及磁盘…", "彻底清除服务器磁盘数据，需输入服务器 ID 确认", cmdline("instance", "delete", string(id)), func() { w.deleteReview(i) })
 		del.verb = "删除"
 		lifeRows = append(lifeRows, del)
 	}
@@ -705,55 +763,118 @@ func (w *workspace) node(instanceID, nodeID domain.ID) (domain.Instance, domain.
 	}
 	return i, domain.Node{}, false
 }
+func instanceStoragePaths(i domain.Instance) []string {
+	var paths []string
+	seen := map[string]bool{}
+	for _, n := range i.Nodes {
+		for _, s := range n.Storages {
+			p := cmp.Or(value(s["mountPath"]), value(s["nodePath"]))
+			name := cmp.Or(value(s["storageName"]), value(s["type"]))
+			if p == "" {
+				continue
+			}
+			entry := p
+			if name != "" {
+				entry = name + ":" + p
+			}
+			if !seen[entry] {
+				seen[entry] = true
+				paths = append(paths, entry)
+			}
+		}
+	}
+	return paths
+}
+
+func (w *workspace) promptPortForward(instanceID, nodeID string) {
+	if w.Cached {
+		w.notice = "当前为缓存浏览模式"
+		return
+	}
+	w.edit("服务器端口号（如 8888 或 6006）", "", func(raw string) error {
+		portStr := strings.TrimSpace(raw)
+		port, err := strconv.Atoi(portStr)
+		if err != nil || port < 1 || port > 65535 {
+			return fmt.Errorf("请输入 1 至 65535 的端口号")
+		}
+		w.foreground(TerminalAction{
+			Name:    "forward",
+			Args:    []string{instanceID, portStr},
+			Options: map[string]string{"node": nodeID},
+		})
+		return nil
+	})
+}
+
 func (w *workspace) nodePage(i domain.Instance, n domain.Node) {
 	w.local(n.Name, cmdline("compute", "instance", "show", string(i.ID)), func() content {
 		current, n, ok := w.node(i.ID, n.ID)
 		if !ok {
-			return content{empty: "当前实例中已找不到此节点。"}
+			return content{empty: "当前服务器中已找不到此节点。"}
 		}
 		v := content{facts: []string{n.Type + " · " + n.Role + " · " + label(n.State), resourceSummary(n.Resources)}}
 		target, node := string(current.ID), "--node="+string(n.ID)
-		v.rows = []row{info("节点 ID", string(n.ID)), info("登录用户", n.Username)}
+		v.rows = append(v.rows,
+			sectionHeader("node-info", "节点信息"),
+			info("节点 ID", string(n.ID)),
+			info("登录用户", n.Username),
+		)
 		if n.Image != "" {
 			v.rows = append(v.rows, info("镜像", n.Image))
 		}
-		if n.Type == "qemu" || len(n.Snapshots) > 0 {
-			v.rows = append(v.rows, navLink("snapshots", "节点快照", fmt.Sprintf("%d 个", len(n.Snapshots)), cmdline("compute", "snapshot", "ls", target, node), func() { w.nodeSnapshots(current, n) }))
-		}
-		if !w.Cached {
-			if current.State == "running" {
-				v.rows = append(v.rows, navLink("connection", "连接与终端", "SSH、命令、隧道与文件传输", cmdline("ssh", target, node), func() {
-					w.nodeConnections(current.ID, n.ID)
-
-				}))
-			}
-			canResize := (!current.Reserved || current.ReserveType == "no") && slices.Contains([]string{"stopped", "approved", "pending_approval", "queuing", "reserve_queuing"}, current.State)
-			canGrow := n.Type == "qemu" && (current.State == "stopped" || current.State == "approved")
-			if canResize || canGrow {
-				detail := "填写模板允许调整的资源"
-				if !canResize {
-					detail = "指定 QEMU 磁盘的目标总容量"
-				}
-				v.rows = append(v.rows, w.contextAction("调整节点规格", detail, []string{"compute", "instance", "resize"}, node, target))
-			}
-			if current.State == "running" || current.State == "stopped" {
-				v.rows = append(v.rows, w.contextAction("新增服务映射", "为此节点指定服务名称、绑定地址和端口", []string{"compute", "service", "add"}, node, target))
-			}
+		for _, s := range n.Storages {
+			mount := cmp.Or(value(s["mountPath"]), value(s["nodePath"]))
+			desc := strings.TrimSpace(mount + " " + quantity(s["size"], 1024, " GiB"))
+			kind := cmp.Or(value(s["storageName"]), value(s["type"]))
+			v.rows = append(v.rows, info("挂载 / "+kind, desc))
 		}
 		for _, s := range n.Services {
 			detail := s.Type
 			if s.Port > 0 {
 				detail += fmt.Sprintf(" · %s:%d", s.Host, s.Port)
 			}
-			v.rows = append(v.rows, row{key: "service/" + string(s.ID), title: "服务 " + s.Name, detail: detail})
-			if !w.Cached && (current.State == "running" || current.State == "stopped") && s.Type == "tcp" && !s.Builtin && s.ID != "" {
-				remove := w.contextAction("移除服务 "+s.Name, detail, []string{"compute", "service", "delete"}, node, target, string(s.ID))
-				remove.key = "remove-service/" + string(s.ID)
-				v.rows = append(v.rows, remove)
+			v.rows = append(v.rows, info("服务 "+s.Name, detail))
+		}
+		var actions []row
+		if n.Type == "qemu" || len(n.Snapshots) > 0 {
+			actions = append(actions, navLink("snapshots", "节点快照", fmt.Sprintf("%d 个", len(n.Snapshots)), cmdline("compute", "snapshot", "ls", target, node), func() { w.nodeSnapshots(current, n) }))
+		}
+		if !w.Cached {
+			if current.State == "running" {
+				actions = append(actions, navLink("connection", "连接与终端", "SSH、命令、端口转发与 SFTP", cmdline("ssh", target, node), func() {
+					w.nodeConnections(current.ID, n.ID)
+				}))
+			}
+			canResize := (!current.Reserved || current.ReserveType == "no") && slices.Contains([]string{"stopped", "approved", "pending_approval", "queuing", "reserve_queuing"}, current.State)
+			canGrow := n.Type == "qemu" && (current.State == "stopped" || current.State == "approved")
+			if canResize || canGrow {
+				detail := "从学校模板可选档位中选择目标规格"
+				if !canResize {
+					detail = "指定 QEMU 磁盘的目标总容量"
+				}
+				actions = append(actions, navLink("action/compute/instance/resize", "调整节点规格", detail, cmdline("compute", "instance", "resize", node, target), func() {
+					w.resizeNodeForm(current, n)
+				}))
+			}
+			if current.State == "running" || current.State == "stopped" {
+				actions = append(actions, w.contextAction("新增服务映射", "为此节点指定服务名称、绑定地址和端口", []string{"compute", "service", "add"}, node, target))
+				for _, s := range n.Services {
+					if s.Type == "tcp" && !s.Builtin && s.ID != "" {
+						detail := s.Type
+						if s.Port > 0 {
+							detail += fmt.Sprintf(" · %s:%d", s.Host, s.Port)
+						}
+						remove := w.contextAction("移除服务 "+s.Name, detail, []string{"compute", "service", "delete"}, node, target, string(s.ID))
+						remove.key = "remove-service/" + string(s.ID)
+						remove.kind = rowDanger
+						actions = append(actions, remove)
+					}
+				}
 			}
 		}
-		for _, s := range n.Storages {
-			v.rows = append(v.rows, info("磁盘 / "+value(s["type"]), strings.TrimSpace(value(s["nodePath"])+" "+quantity(s["size"], 1024, " GiB"))))
+		if len(actions) > 0 {
+			v.rows = append(v.rows, sectionHeader("node-actions", "节点操作"))
+			v.rows = append(v.rows, actions...)
 		}
 		return v
 	})
@@ -830,7 +951,7 @@ func (w *workspace) access() content {
 			idParts = append(idParts, s.CampusID)
 		}
 		if s.Balance != nil {
-			idParts = append(idParts, "模型余额 "+domain.FormatPoints(s.Balance)+" 点")
+			idParts = append(idParts, "模型余额 "+domain.FormatPoints(s.Balance)+" 积分")
 		}
 		if len(idParts) > 0 {
 			facts = append([]string{"当前身份  " + strings.Join(idParts, " · ")}, facts...)
@@ -866,9 +987,9 @@ func (w *workspace) access() content {
 	}
 	v.rows = append(v.rows,
 		navLink("news", "平台公告", "查看「人人有算力」门户最新公告", "bupt news", func() { w.portalPage("news", "平台公告", "bupt news", nil) }),
-		navLink("notice", "算力站通知", "查看裸算力站内消息通知", "bupt compute notice", func() { w.computeList("notice", "算力站通知", "notice", 1) }),
+		navLink("notice", "算力站通知", "查看算力服务器站内消息通知", "bupt compute notice", func() { w.computeList("notice", "算力站通知", "notice", 1) }),
 		navLink("agreement", "服务协议", "阅读或确认当前学校服务协议", "bupt agreement", func() { w.portalPage("agreement", "服务协议", "bupt agreement", nil) }),
-		w.contextAction("服务开放情况", "查看学校已开放的功能模块", []string{"compute", "features"}),
+		navLink("features", "服务开放情况", "查看学校已开放的功能模块", "bupt compute features", w.computeFeaturesPage),
 	)
 	if !w.Cached {
 		v.rows = append(v.rows, navLink("admin", "管理员入口", "仅对经学校授权的管理员开放", "bupt admin", func() { w.computeList("admin", "管理员入口", "admin", 1) }))
@@ -916,6 +1037,60 @@ func orderedKeys[V any](m map[string]V) []string {
 	return r
 }
 
+func (w *workspace) computeFeaturesPage() {
+	names := []struct{ key, label string }{
+		{"app", "GPU / CPU 算力服务器"},
+		{"billing", "服务器账单与流水"},
+		{"dataset", "公共数据集"},
+		{"projects", "项目协作与共享存储"},
+		{"hpc", "集群调度（HPC）"},
+		{"remoteApp", "远程算力租用"},
+		{"aiModel", "算力站独立模型服务"},
+		{"prepayment", "预付费记录"},
+		{"pool", "算力资源池"},
+		{"paper", "论文与科研模块"},
+	}
+	w.push(queryPage(w, "服务开放情况", "bupt compute features", "compute.read", map[string]any{"section": "capabilities", "cached": w.Cached}, false, func(raw map[string]any) content {
+		v := content{
+			facts: []string{"以下为当前账号在学校算力平台的功能开放状态："},
+			empty: "学校暂未返回功能开放清单。",
+		}
+		v.rows = append(v.rows, sectionHeader("feat-list", "模块开放状态"))
+		seen := map[string]bool{}
+		renderState := func(val any) string {
+			if b, ok := val.(bool); ok {
+				if b {
+					return "✓ 已开放"
+				}
+				return "— 未开放"
+			}
+			if s := value(val); s != "" {
+				return s
+			}
+			return "待核验"
+		}
+		for _, item := range names {
+			val, ok := raw[item.key]
+			if !ok {
+				if enabled, known := w.report.ComputeFeatures[item.key]; known {
+					val, ok = enabled, true
+				}
+			}
+			if ok {
+				seen[item.key] = true
+				v.rows = append(v.rows, info(item.label, renderState(val)))
+			}
+		}
+		for _, k := range orderedKeys(raw) {
+			if seen[k] {
+				continue
+			}
+			v.rows = append(v.rows, info(k, renderState(raw[k])))
+		}
+		return v
+	}))
+}
+
 func (w *workspace) instanceBills(i domain.Instance) {
-	w.usageWorkspace(30, true, i.ID)
+	w.scopedInstanceBills(i)
 }

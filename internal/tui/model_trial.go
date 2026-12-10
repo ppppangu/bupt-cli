@@ -193,12 +193,39 @@ func (w *workspace) modelPicker(models []domain.PortalModel, selected string, ap
 	w.picker("选择模型", func() content {
 		v := content{empty: "没有兼容的模型。"}
 		for _, m := range models {
-			v.rows = append(v.rows, link(m.ID, cmp.Or(m.Name, m.ID), m.ID+" · 输入 "+ntext(m.InputPrice)+" 点/百万 Token", "", func() { w.back(); apply(m) }))
+			v.rows = append(v.rows, link(m.ID, cmp.Or(m.Name, m.ID), m.ID+" · 输入 "+ntext(m.InputPrice)+" 积分/百万 Token", "", func() { w.back(); apply(m) }))
 		}
 		return v
 	})
 	w.current().key = selected
 	w.view(w.current())
+}
+
+func (w *workspace) openTaskTrial(kind string, catalog []domain.PortalModel) {
+	if kind == "chat" {
+		w.openDirectChatTrial()
+		return
+	}
+	models := supportedModels(catalog, kind)
+	if len(models) == 0 {
+		w.notice = "当前目录没有支持此任务的模型"
+		return
+	}
+	launch := func(m domain.PortalModel) {
+		t, _ := domain.TrialFor(m)
+		f := newTrialForm(m, t, catalog)
+		f.similarity = kind == "similarity"
+		if f.similarity {
+			f.input.Texts = []string{"", ""}
+		}
+		w.resumeTrial(nil, f)
+	}
+	if len(models) == 1 {
+		launch(models[0])
+		return
+	}
+	selected := models[max(0, slices.IndexFunc(models, func(m domain.PortalModel) bool { return m.Health == "ok" }))].ID
+	w.modelPicker(models, selected, launch)
 }
 func newTrialForm(m domain.PortalModel, t domain.ModelTrial, models []domain.PortalModel) *trialForm {
 	f := &trialForm{model: m, template: t, models: models}

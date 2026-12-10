@@ -38,9 +38,12 @@ func TestCreateFormCleanupPolicyAdvancedFoldF2AndQuitGuard(t *testing.T) {
 	if _, ok := findPortalRow(v, "group/advanced"); !ok {
 		t.Fatal("missing collapsible advanced options group")
 	}
-	// Default release -> stop -> none
+	// Choose cleanup policy via picker: release -> none
 	click(t, w, "cleanup")
-	click(t, w, "cleanup")
+	if w.current().title != "选择到期自动处理" {
+		t.Fatalf("expected cleanup picker, got %q", w.current().title)
+	}
+	click(t, w, "none")
 	r, ok := objectRow(t, w, "cleanup")
 	if !ok || !strings.Contains(r.detail, "保留运行") {
 		t.Fatalf("expected cleanup=none summary, got %+v", r)
@@ -130,14 +133,14 @@ func TestInstanceDetailGroupingAndZeroConflictHotkeys(t *testing.T) {
 	}
 	// 't' opens job form.
 	navType(w, "t")
-	if w.current().title != "提交后台作业" {
+	if w.current().title != "提交后台任务" {
 		t.Fatalf("expected 't' to open job form, got %q", w.current().title)
 	}
 	w.back()
 	// 'x' opens stop-and-release review (not destructive immediate submit).
 	navType(w, "x")
 	waitFor(t, w, func() bool { return !w.current().loading })
-	if w.current().title != "确认停止并归还算力" {
+	if w.current().title != "确认停止并释放算力" {
 		t.Fatalf("expected 'x' to open endReview, got %q", w.current().title)
 	}
 }

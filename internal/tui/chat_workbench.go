@@ -23,6 +23,7 @@ import (
 
 type chatTurn struct {
 	user         string
+	reasoning    string
 	assistant    string
 	result       *domain.TrialResult
 	streaming    bool
@@ -219,6 +220,21 @@ func (cw *chatWorkbench) canSend(w *workspace) (bool, string) {
 func (cw *chatWorkbench) send(w *workspace) {
 	ok, reason := cw.canSend(w)
 	if !ok {
+		// If only the API key is missing/unselected, open the key selector or creator directly
+		// instead of forcing the user to memorize Esc -> k.
+		keys := cw.syncKeys(w)
+		if !w.Cached && !cw.page.submitting && !cw.page.loading && cw.opts.keyProblem == "" &&
+			cw.page.problemCode == "" && !w.needsLogin() && !w.bar.snapshot.Effective(time.Now()).ConsentRequired &&
+			cw.pendingUnknown() == nil && (cw.form.key == "" || !slices.ContainsFunc(keys, func(k domain.PortalKey) bool { return k.ID == cw.form.key })) {
+			if len(keys) == 0 {
+				w.notice = "请先为此模型创建一把调用密钥，完成后按 Enter 直接发送"
+				w.createTrialKey(cw.page, cw.form)
+			} else {
+				w.notice = "请先选择调用密钥，选择后按 Enter 直接发送"
+				w.selectTrialKey(cw.page, cw.form, cw.opts.keys, false)
+			}
+			return
+		}
 		w.notice = reason
 		return
 	}
@@ -265,12 +281,17 @@ func (cw *chatWorkbench) send(w *workspace) {
 	go func() {
 		defer cancel()
 		r, err := cw.invokeStreamOrUnary(ctx, w, params, func(delta domain.TrialDelta) {
-			if delta.Text == "" {
+			if delta.Text == "" && delta.Reasoning == "" {
 				return
 			}
-			w.post(ctx, func() {
+			w.post(w.ctx, func() {
 				if turnIdx < len(cw.turns) && cw.turns[turnIdx].reference == ref {
-					cw.turns[turnIdx].assistant += delta.Text
+					if delta.Reasoning != "" {
+						cw.turns[turnIdx].reasoning += delta.Reasoning
+					}
+					if delta.Text != "" {
+						cw.turns[turnIdx].assistant += delta.Text
+					}
 				}
 			})
 		})
@@ -309,6 +330,9 @@ func (cw *chatWorkbench) send(w *workspace) {
 			turn.result = &r
 			if r.Answer != "" {
 				turn.assistant = r.Answer
+			}
+			if r.Reasoning != "" {
+				turn.reasoning = r.Reasoning
 			}
 			cw.syncFormForExport()
 		})
@@ -594,11 +618,26 @@ func (cw *chatWorkbench) handleBrowseKey(w *workspace, e *tcell.EventKey) bool {
 			w.changeTask(cw.page, cw.form)
 			return true
 		case 'c':
-			cw.turns = nil
-			cw.scroll = 0
-			cw.followBottom = true
-			cw.syncFormForExport()
-			w.notice = "已清空对话上下文"
+			if len(cw.turns) == 0 {
+				w.notice = "当前对话已是空的"
+				return true
+			}
+			w.picker("清空当前对话上下文？", func() content {
+				return content{
+					facts: []string{fmt.Sprintf("将清空已进行的 %d 轮对话记录（未发送草稿保留）。", len(cw.turns))},
+					rows: []row{
+						link("back", "保留当前对话", "", "", w.back),
+						dangerLink("clear", "确认清空并开始新对话", "", "", func() {
+							w.back()
+							cw.turns = nil
+							cw.scroll = 0
+							cw.followBottom = true
+							cw.syncFormForExport()
+							w.notice = "已清空对话上下文"
+						}),
+					},
+				}
+			})
 			return true
 		case 'e':
 			sample := ""
@@ -711,6 +750,10 @@ func (cw *chatWorkbench) transcriptText() string {
 		}
 		b.WriteString("用户：\n")
 		b.WriteString(t.user)
+		if t.reasoning != "" {
+			b.WriteString("\n\n思考过程：\n")
+			b.WriteString(t.reasoning)
+		}
 		if t.assistant != "" {
 			b.WriteString("\n\n模型（" + cw.form.model.ID + "）：\n")
 			b.WriteString(t.assistant)
@@ -738,6 +781,7 @@ func (cw *chatWorkbench) HandleMouse(w *workspace, e *tcell.EventMouse) bool {
 func (cw *chatWorkbench) renderTranscript(width int) []chatLine {
 	var lines []chatLine
 	wrap := func(prefix, text string, style func(palette) tcell.Style) {
+		text = strings.ReplaceAll(text, "\r\n", "\n")
 		indent := strings.Repeat(" ", uniseg.StringWidth(prefix))
 		first := true
 		for _, para := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
@@ -780,17 +824,38 @@ func (cw *chatWorkbench) renderTranscript(width int) []chatLine {
 		}
 		wrap("你 › ", t.user, func(c palette) tcell.Style { return c.accent })
 		body := t.assistant
+		thought := t.reasoning
 		if t.streaming {
-			if body == "" {
-				body = "正在思考并等待首个响应…"
+			if thought != "" && body == "" {
+				wrap("思考 › ", thought+"▌", func(c palette) tcell.Style { return c.muted })
 			} else {
-				body += "▌"
+				if thought != "" {
+					wrap("思考 › ", thought, func(c palette) tcell.Style { return c.muted })
+				}
+				if body == "" {
+					wrap("模型 › ", "正在思考并等待首个响应…", func(c palette) tcell.Style { return c.muted })
+				} else {
+					wrap("模型 › ", body+"▌", func(c palette) tcell.Style { return c.base })
+				}
 			}
-			wrap("模型 › ", body, func(c palette) tcell.Style { return c.base })
 			continue
+		}
+		if thought != "" {
+			wrap("思考 › ", thought, func(c palette) tcell.Style { return c.muted })
 		}
 		if body != "" {
 			wrap("模型 › ", body, func(c palette) tcell.Style { return c.base })
+		} else if t.errMsg == "" {
+			emptyNote := "（模型返回了空文本）"
+			if t.result != nil {
+				switch t.result.Finish {
+				case "length":
+					emptyNote = "（已达输出上限，未生成正文回复；按 Esc 后按 x 调大输出上限）"
+				case "content_filter":
+					emptyNote = "（回复已被网关内容策略过滤）"
+				}
+			}
+			wrap("模型 › ", emptyNote, func(c palette) tcell.Style { return c.warning })
 		}
 		switch {
 		case t.errMsg != "":
@@ -836,7 +901,10 @@ func (cw *chatWorkbench) Draw(w *workspace, cols, height int, c palette) {
 	put(s, margin, y, width, topMeta, c.title)
 	y++
 	if height >= 16 {
-		barText := "m 换模型  k 换Key  g 导出代码  t 换任务  c 新对话  e 示例  x 上限  y 复制"
+		barText := "输入中：Enter 发送 · Ctrl+J 换行 · Esc 切到快捷栏（换模型/密钥/导代码）"
+		if !cw.editing {
+			barText = "快捷操作：i 继续输入  m 换模型  k 换密钥  g 接入代码  t 换任务  c 新对话  y 复制  s 另存"
+		}
 		put(s, margin, y, width, barText, c.muted)
 		y++
 	}

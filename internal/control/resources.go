@@ -562,3 +562,135 @@ func requestedResourceMap(p Params, key string) (map[string]any, error) {
 	}
 	return out, nil
 }
+
+func formatQuotaNumber(v float64) string {
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+func parseGPUCards(raw string) (float64, bool) {
+	head, _, _ := strings.Cut(strings.TrimSpace(raw), ":")
+	n, err := strconv.ParseFloat(head, 64)
+	if err != nil || n < 0 {
+		return 0, false
+	}
+	return n, true
+}
+
+func requestedTotalsFromConstraints(constraints map[string]any) (gpu, cpu, memGiB float64) {
+	for _, rawGroup := range constraints {
+		entries, ok := rawGroup.([]map[string]string)
+		if !ok {
+			b, err := json.Marshal(rawGroup)
+			if err != nil {
+				continue
+			}
+			_ = json.Unmarshal(b, &entries)
+		}
+		for _, f := range entries {
+			switch f["type"] {
+			case "GPU":
+				if v, ok := parseGPUCards(f["value"]); ok {
+					gpu += v
+				}
+			case "CPU":
+				if v, err := strconv.ParseFloat(strings.TrimSpace(f["value"]), 64); err == nil && v > 0 {
+					cpu += v
+				}
+			case "Memory":
+				if v, err := strconv.ParseFloat(strings.TrimSpace(f["value"]), 64); err == nil && v > 0 {
+					memGiB += v / 1024.0
+				}
+			}
+		}
+	}
+	return gpu, cpu, memGiB
+}
+
+func checkPersonalCreateQuota(s domain.Snapshot, dom string, constraints map[string]any) error {
+	if len(s.Quota) == 0 {
+		return nil
+	}
+	exact := map[string]any{}
+	fallback := map[string]any{}
+	allUser := map[string]any{}
+	for key, raw := range s.Quota {
+		if !strings.HasPrefix(key, "UserQuota:") {
+			continue
+		}
+		row, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		allUser[key] = row
+		qDom, _ := row["domain"].(string)
+		switch {
+		case dom != "" && qDom == dom:
+			exact[key] = row
+		case qDom == "":
+			fallback[key] = row
+		}
+	}
+	matched := exact
+	if len(matched) == 0 {
+		matched = fallback
+	}
+	if len(matched) == 0 && len(allUser) == 1 {
+		matched = allUser
+	}
+	if len(matched) == 0 {
+		return nil
+	}
+	caps := domain.CapacityFromQuota(matched)
+	reqGPU, reqCPU, reqMem := requestedTotalsFromConstraints(constraints)
+	const eps = 1e-6
+	var overLimit, overAvail []string
+	for _, cap := range caps {
+		if cap.Limit == nil || *cap.Limit < 0 {
+			continue
+		}
+		limit := *cap.Limit
+		if cap.Resource == "实例" {
+			used := 0.0
+			if cap.Used != nil {
+				used = *cap.Used
+			}
+			if (cap.Used != nil && used+1 > limit+eps) || (cap.Used == nil && limit < 1-eps) {
+				return domain.E("QUOTA_EXCEEDED", fmt.Sprintf("当前账号实例配额已满（已用 %s / 上限 %s）：回收站中已停机的服务器也占实例名额。请先恢复或永久删除已有服务器，或申请提高实例配额。", formatQuotaNumber(used), formatQuotaNumber(limit)))
+			}
+			continue
+		}
+		var req float64
+		var unit string
+		switch cap.Resource {
+		case "GPU":
+			req, unit = reqGPU, " 卡"
+		case "CPU":
+			req, unit = reqCPU, " 核"
+		case "内存":
+			req, unit = reqMem, " GiB"
+		default:
+			continue
+		}
+		if req <= eps {
+			continue
+		}
+		if req > limit+eps {
+			overLimit = append(overLimit, fmt.Sprintf("%s 需 %s%s（上限 %s%s）", cap.Resource, formatQuotaNumber(req), unit, formatQuotaNumber(limit), unit))
+		} else if cap.Used != nil {
+			avail := limit - *cap.Used
+			if avail < 0 {
+				avail = 0
+			}
+			if req > avail+eps {
+				overAvail = append(overAvail, fmt.Sprintf("%s 需 %s%s（剩余 %s%s）", cap.Resource, formatQuotaNumber(req), unit, formatQuotaNumber(avail), unit))
+			}
+		}
+	}
+	if len(overLimit) > 0 {
+		return domain.E("QUOTA_EXCEEDED", "所选配置超出当前账号配额上限："+strings.Join(overLimit, "、")+"。请降低规格档位或申请提高配额。")
+	}
+	if len(overAvail) > 0 {
+		return domain.E("QUOTA_EXCEEDED", "所选配置超出当前可用配额："+strings.Join(overAvail, "、")+"。请先释放占用算力的服务器或降低规格档位。")
+	}
+	return nil
+}
