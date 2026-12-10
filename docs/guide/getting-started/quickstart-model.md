@@ -10,9 +10,9 @@
 
 {% tabs %}
 {% tab title="工作台" %}
-1. 运行 `bupt tui api`，进入**「模型与价格」**，选一个类型为「对话」的模型，记下它的调用 ID 和输入/输出单价。
-2. 返回进入**「API 密钥」**，按 `n` 新建，名称可填 `homework`。
-3. 用方向键移到目标模型，按空格勾选，再按 `F2` 核对授权并确认创建。
+1. 运行 `bupt tui api`，用 `←/→` 切到**「模型与价格」**，选一个类型为「对话」的模型，记下它的调用 ID 和输入/输出单价。
+2. 切回**「API 密钥」**，按 `n` 新建，填写用途名称（如 `homework`）后回车自动跳到模型列表。
+3. 用方向键移到目标模型，按 `Space` 勾选，再直接按 `Enter` 弹出确认框并提交创建。
 
 ![创建 API Key 时勾选授权模型（演示数据）](../.gitbook/assets/key-scope.png)
 {% endtab %}
@@ -47,7 +47,7 @@ bupt api key
 在 `bupt tui api` 中按 `←/→` 切到**「对话调试」**并回车**「开始多轮流式对话」**（或在「模型与价格」点进任意模型选择「开始对话与调试」）：
 1. 直接在底部输入框输入 `GPU 和 CPU 有什么区别？`，按 `Enter` 发送（若尚未选择密钥会自动弹出密钥选择或创建框；`Ctrl+J` 或 `Alt+Enter` 换行）；
 2. 上方会流式显示回答、耗时和网关返回的 Token 用量；
-3. 按 `Esc` 切到快捷栏后，可按 `m` 换模型、`k` 换密钥、`g` 导出接入代码或按 `t` 切换向量/重排任务。
+3. 按 `Esc` 切到浏览态快捷栏后，可按 `m` 换模型、`k` 换密钥、`g` 导出接入代码或按 `t` 切换向量/相似度/重排直调任务。
 
 ![在工作台选择模型与 Key 并查看回复和 Token 用量（演示数据）](../.gitbook/assets/tui-model.gif)
 
@@ -123,7 +123,7 @@ curl -sS --proto '=https' "https://myai.bupt.edu.cn/llm-gw/v1/chat/completions" 
 {% endtab %}
 {% endtabs %}
 
-> 如果不想安装 `openai` 包，可以运行 `bupt api model example MODEL_ID --text '你好' --format python` 生成只用 Python 标准库的脚本；在工作台按 `g` 进入**「接入代码」**选择 Python 标准库，按 `s` 也可以直接保存。
+> 如果不想安装 `openai` 包，可以运行 `bupt api model example MODEL_ID --text '你好' --format python` 生成只用 Python 标准库的脚本；在工作台按 `g`（或切到**「接入代码」**页签）可选择模型和密钥，直接复制 Base URL、认证 Header、环境变量设置命令，以及已自动嵌入密钥导出命令的 Python 标准库或 `curl` 示例（按 `c` 复制、`s` 保存）。
 
 ---
 

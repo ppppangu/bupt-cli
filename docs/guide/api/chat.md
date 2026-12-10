@@ -68,7 +68,7 @@ bupt api model invoke MODEL_ID --key KEY_ID --text '用一句话说明什么是�
 
 ## 2. 多轮对话与流式输出
 
-`bupt tui` 的「对话」工作台已原生支持流式输出与会话内多轮上下文（不写入磁盘）。需要在自己的程序里保持上下文或打字机式流式显示时，按标准 OpenAI 格式传入 `messages` 历史或开启 `stream=True`：
+`bupt tui` 的**「对话调试」**工作台已原生支持流式输出与会话内多轮上下文（不写入磁盘）。需要在自己的程序里保持上下文或打字机式流式显示时，按标准 OpenAI 格式传入 `messages` 历史或开启 `stream=True`：
 
 {% tabs %}
 {% tab title="流式输出（Streaming）" %}
@@ -125,9 +125,9 @@ bupt api model example MODEL_ID --text '你好' --format python
 bupt api model example MODEL_ID --text '你好' --format curl
 ```
 
-在工作台 `bupt tui api` →「接入代码」（或对话台浏览态按 `g`）里也可以实时切换格式，按 **`c`** 复制或按 **`s`** 保存为新文件：
+在工作台 `bupt tui api` → **「接入代码」**（或对话台浏览态按 `g`）里，可选择目标模型与调用密钥，一键复制 Base URL、认证 Header 或环境变量设置命令；选定密钥后，Python 标准库与 `curl` 示例代码会自动附带该密钥的 `export BUPT_API_KEY="$(bupt api key export ...)"` 准备步骤（绝不直接泄露明文），按 **`c`** 复制或按 **`s`** 保存为新文件：
 
-![在工作台选择模型、切换 Python 与 curl 预览并生成调用代码（演示数据）](../.gitbook/assets/tui-integration.gif)
+![在工作台选择密钥、切换 Python 标准库与 curl 预览并复制调用代码（演示数据）](../.gitbook/assets/tui-integration.gif)
 
 ## 4. 协议支持范围与常见报错
 

@@ -37,11 +37,17 @@
 ### 为什么我已经 `stop` 停机了，账单还在涨？
 **停机（`stop`）只关闭机器，不会归还 GPU/CPU/内存预留，计算资源仍按原价计费。** 必须执行 `bupt compute instance release NAME --wait` 归还算力，计算资源才停止计费。释放后仍会每天出现实例磁盘的存储详单，按学校《计费统计》该存储详单不扣点（见[实例状态与计费周期](../compute/overview.md)）。
 
-### 一直在审批或排队怎么办？
-用 `bupt compute instance wait --operation OPERATION_ID` 续等，或在工作台「我的服务器」刷新。注意排队时间也计入托管运行上限；如果不再等待，可用 `bupt compute instance cancel-queue NAME` 撤回排队申请。
+### 一直在审批或排队怎么办？怎么看学校有没有空卡？
+先运行 `bupt compute pools`（或在工作台按 `2` → `←/→` 切到**「算力池」**，排队实例详情页也可直接点**「查看算力池排队」**）查看当前各资源池的真实负载：
+* 列表按 **`已用 / 总量`** 显示可调度宿主机的占用情况，标有「维护（暂停分配）」的宿主机即使有空卡也不会参与调度；
+* 点进池详情可以看到完整排队队列（自己的实例会以 `★ 我的排队` 高亮当前位次）以及最快预计释放时间；
+* 用 `bupt compute instance wait --operation OPERATION_ID` 可续等，在工作台按 `r` 可随时刷新；注意排队时间也计入托管运行上限，不想继续等时可用 `bupt compute instance cancel-queue NAME`（或在工作台点「取消排队」）撤回。
 
 ### SSH 连不上，或者校内能连、校外超时？
-先用 `bupt compute instance show NAME` 确认实例已进入 `running`；若提示需要实例终端密码，运行 `bupt auth access` 后重新 `wait`。校外访问实例 SSH 端口不能仅靠 WebVPN 扫码，需可达的直连地址或配置 SSH 中继，详见[连接、端口转发与文件传输](../compute/connect-and-files.md#连不上时怎么排查)。
+在工作台连接失败时会自动按原因给出对应的一键修复按钮（如输入实例终端密码、刷新主机指纹、切换 `tmux` 防断线重连或改用校外免中继的「学校终端」）；也可以按 `c` 打开「更多连接方式」一键配置 VS Code Remote-SSH 或进入「学校终端」。命令行排查：先用 `bupt compute instance show NAME` 确认运行状态，缺终端密码运行 `bupt auth access` 后重新 `wait`，校外应急可用 `bupt console NAME`，长期校外直连见[连接、端口转发与文件传输](../compute/connect-and-files.md#连不上时怎么排查)。
+
+### 为什么 ARM 资源池报价显示 0 积分？
+学校裸算力平台目前对 `ARM资源池`（纯 CPU 机型）的计费单价配置为 `0 积分/天`（平台免费），因此实时估价与实际结算均为 0 分，界面会标注「平台免费」以区别于报价加载失败。注意 ARM 实例仍占用个人实例数量和 CPU/内存配额，用完记得释放或删除。
 
 ### 关掉终端后，刚提交的申请或训练作业还在吗？
 在。实例操作凭操作 ID 续等，后台作业凭作业 ID 用 `bupt compute job show / logs` 续查（忘了 ID 用 `bupt compute job ls` 找回）。若提交时断线没拿到回执，见[错误码与断线恢复](errors.md#3-超时断线与结果未知怎么恢复)。

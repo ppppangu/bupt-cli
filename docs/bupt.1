@@ -1,4 +1,4 @@
-.TH BUPT 1 "2026-11-19" "bupt" "User Commands"
+.TH BUPT 1 "2026-12-10" "bupt" "User Commands"
 .SH NAME
 bupt \- manage BUPT model APIs, compute resources, and school sessions
 .SH SYNOPSIS
@@ -31,6 +31,7 @@ bupt status
 bupt api model
 bupt api usage
 bupt api key
+bupt compute pools
 bupt compute catalog
 bupt compute instance
 bupt compute instance create experiment --spec SPEC_ID
@@ -45,12 +46,14 @@ SSH relay is required. Automatic peer-to-peer NAT traversal is not provided.
 .SH DISCOVERY
 Use bupt help tutorial for the offline terminal guide.
 With no arguments, bupt prints the command summary and exits.
-Run bupt tui to open the interactive platform overview.
-Use Up and Down to select actions or scroll text. Right opens a navigation
-item or expands a group. Enter invokes the focused action. Escape returns
-to the previous page. Use ? for contextual help and the corresponding CLI.
+Run bupt tui to open the interactive terminal workbench.
+Press 1-5 to switch top-level areas (Model API, Compute Servers, Storage,
+Billing, Account), Left/Right or Tab to switch sub-tabs, and Ctrl+K for
+global fuzzy search.
+Use Up and Down to select actionable items, Enter to invoke or confirm,
+Space to toggle model scopes when creating an API key, / to filter, r to
+refresh, Escape to go back, and ? for contextual help and the equivalent CLI.
 bupt tui api and bupt tui compute open the service directly.
-The resources, work, files and access shortcuts also remain available.
 Use --cached with tui to browse controller records and saved catalogues.
 .PP
 bupt help TOPIC shows related commands. COMMAND --help shows common flags.
@@ -68,20 +71,19 @@ balance.
 Use api key to list, create, enable, disable, export or delete a scoped key.
 Only an explicit export releases the secret held by the selected controller.
 Use api guide for the current gateway address and SDK examples.
-In the trial screen choose a question, text embeddings, or document ranking.
-A trial opened from a model detail uses that model. Enter inserts a newline.
-Down on the last line selects the editing action. Press Enter to return to the
-draft.
-Esc or Ctrl-S saves the field. Choose Send to make one billable request.
+In the TUI chat workbench, type directly and press Enter to send a streaming
+request (Ctrl+J or Alt+Enter inserts a newline); press Esc for browse mode
+shortcuts (m model, k key, g code snippets, t direct embedding/rerank trial,
+c new chat, y copy last reply, s save transcript).
 api model example MODEL_ID previews the request.
 api model invoke MODEL_ID --key KEY_ID sends the supplied input using a scoped
 key.
 .TP
 .B compute
-Show the compute workspace. Browse catalog, instance, quota, project, storage,
-school scheduler jobs, managed runs, or operation receipts. Use compute
-features
-to inspect published module settings. Administrative views verify school roles.
+Show the compute workspace. Browse instances, live school compute pools,
+catalog, quota, project, storage, school scheduler jobs, managed runs, or
+operation receipts. Use compute features to inspect published module settings.
+Administrative views verify school roles.
 .TP
 .B account, news, agreement
 Inspect the signed-in portal account, read campus notices or review the service
@@ -113,8 +115,9 @@ The set, ls, show, use, and rm subcommands support reusable finite limits.
 Resume waiting for a durable run ID; --for finished waits for cleanup.
 Interrupting a wait does not cancel the controller-owned run.
 .TP
-.B compute catalog, compute quota
-Inspect personal resource limits and visible templates grouped by pool.
+.B compute pools, compute catalog, compute quota
+Inspect live school compute pool capacity, per-host load, queue positions,
+personal resource limits, and visible templates grouped by pool.
 Use compute catalog --cached for the saved catalogue.
 Use compute catalog show to inspect one template.
 .TP

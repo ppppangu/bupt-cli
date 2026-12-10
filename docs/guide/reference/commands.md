@@ -39,7 +39,8 @@
 
 | 命令 | 用途 |
 | --- | --- |
-| `bupt tui compute` / `bupt compute catalog` / `bupt compute quota` | 打开算力工作台、查模板、查配额 |
+| `bupt tui compute` / `bupt compute pools` | 打开算力工作台（我的服务器 / 算力池 / 机型与报价 / 后台任务 / 配额与配置）、查学校实时算力池负载与排队 |
+| `bupt compute catalog` / `bupt compute quota` | 查可用模板与个人配额 |
 | `bupt compute preset set NAME --spec SPEC_ID --max-runtime 2h` | 保存常用规格与运行策略预设（`preset use NAME` 设为默认） |
 | `bupt compute instance create NAME --spec SPEC_ID --max-runtime 2h --dry-run` | 预览规格与学校日价（正式提交加 `--max-points-per-day RATE`） |
 | `bupt compute instance` / `bupt compute instance show NAME` | 查看实例列表、状态、预留与详情 |
@@ -197,6 +198,7 @@ bupt compute llm model
 bupt compute llm spend
 bupt compute notice
 bupt compute notice show
+bupt compute pools
 bupt compute preset
 bupt compute preset ls
 bupt compute preset rm

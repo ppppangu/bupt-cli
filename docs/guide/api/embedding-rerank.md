@@ -67,7 +67,7 @@ bupt api model invoke EMBEDDING_ID --key KEY_ID \
 {% endtab %}
 {% endtabs %}
 
-在工作台 `bupt tui api` → 按 `←/→` 切到**「对话调试」**页签，可直接选择**「文本向量」**和**「语义相似度」**任务（或在对话台中按 `Esc` 后按 `t` 切换，每次调试表单支持 1–16 段非空文本）。
+在工作台 `bupt tui api` → 按 `←/→` 切到**「对话调试」**页签，可直接进入**「文本向量直调」**和**「语义相似度直调」**（或在对话台浏览态按 `t` 切换，支持 1–16 段非空文本），直接调用模型并返回向量维度与余弦相似度结果；如果只需要生成不扣费的调用代码，请切到**「接入代码」**页签。
 
 ## 2. 候选重排（Rerank）
 
@@ -130,7 +130,7 @@ bupt api model invoke RERANK_ID --key KEY_ID \
 
 返回的 `results` 按相关度降序排列：`index` 从 `0` 开始指向原始 `documents` 下标，`relevance_score` 为相关度分数，`top_n` 控制返回条数。
 
-同样可以用 `bupt api model example RERANK_ID --format python` 生成只依赖 Python 标准库的调用代码。
+同样可以在工作台「对话调试」中选择**「重排序直调」**直接发请求查看每条候选的相关度得分，或运行 `bupt api model example RERANK_ID --format python`（及工作台「接入代码」）生成只依赖 Python 标准库的调用代码。
 
 ---
 
