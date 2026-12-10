@@ -4,12 +4,38 @@ import (
 	"bupt.local/cli/internal/domain"
 	"bupt.local/cli/internal/platform"
 	"context"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
 	"time"
 )
 
 type observedAuth struct {
 	Gateway, Platform, Reason string
 	At                        time.Time
+}
+
+type observedComputeBalance struct {
+	Balance *float64
+	At      string
+	SavedAt time.Time
+}
+
+func extractComputeBalance(page platform.ComputePage) (*float64, string) {
+	for _, item := range page.Items {
+		raw, ok := item["balance"]
+		if !ok || raw == nil {
+			continue
+		}
+		n, err := strconv.ParseFloat(strings.TrimSpace(fmt.Sprint(raw)), 64)
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+			continue
+		}
+		at, _ := item["createdAt"].(string)
+		return &n, strings.TrimSpace(at)
+	}
+	return nil, ""
 }
 
 func (c *Controller) Status(ctx context.Context, profile string, p Params) (domain.StatusReport, error) {
@@ -24,6 +50,7 @@ func (c *Controller) Status(ctx context.Context, profile string, p Params) (doma
 	var snapshot domain.Snapshot
 	result.SnapshotAvailable = c.Store.Get("snapshots", profile, &snapshot) == nil
 	authKey := c.portalNamespace(profile) + "compute-status"
+	balKey := c.portalNamespace(profile) + "compute-balance"
 	if p.Bool("cached") && c.Vault != nil {
 		var last observedAuth
 		if c.Vault.Get(authKey, &last) == nil {
@@ -31,6 +58,13 @@ func (c *Controller) Status(ctx context.Context, profile string, p Params) (doma
 			result.Platform = last.Platform
 			result.AuthReason = last.Reason
 			result.CheckedAt = last.At
+		}
+		if result.Platform == "authenticated" {
+			var cachedBal observedComputeBalance
+			if c.Vault.Get(balKey, &cachedBal) == nil && cachedBal.Balance != nil {
+				result.ComputeBalance = cachedBal.Balance
+				result.ComputeBalanceAt = cachedBal.At
+			}
 		}
 	}
 	if !p.Bool("cached") {
@@ -79,6 +113,33 @@ func (c *Controller) Status(ctx context.Context, profile string, p Params) (doma
 				result.SnapshotAvailable = true
 				_ = c.Store.Put("snapshots", profile, fresh)
 				ticket.instances(fresh)
+				if enabled, known := result.ComputeFeatures["billing"]; !known || enabled {
+					if pages, ok := api.(interface {
+						ComputePage(context.Context, string, int, int, string) (platform.ComputePage, error)
+					}); ok {
+						bctx, bcancel := context.WithTimeout(ctx, 4*time.Second)
+						hist, herr := pages.ComputePage(bctx, "billing.history", 1, 1, "")
+						bcancel()
+						if herr == nil {
+							if bal, at := extractComputeBalance(hist); bal != nil {
+								result.ComputeBalance = bal
+								result.ComputeBalanceAt = at
+								ticket.computeBalance(fresh.Identity.CampusID, bal, at)
+								if c.Vault != nil {
+									_ = c.Vault.Put(balKey, observedComputeBalance{Balance: bal, At: at, SavedAt: time.Now().UTC()})
+								}
+							}
+						}
+					}
+				}
+				if result.ComputeBalance == nil && c.Vault != nil {
+					var cachedBal observedComputeBalance
+					if c.Vault.Get(balKey, &cachedBal) == nil && cachedBal.Balance != nil {
+						result.ComputeBalance = cachedBal.Balance
+						result.ComputeBalanceAt = cachedBal.At
+						ticket.computeBalance(fresh.Identity.CampusID, cachedBal.Balance, cachedBal.At)
+					}
+				}
 			}
 		}
 	}

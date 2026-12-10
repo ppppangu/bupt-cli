@@ -270,11 +270,18 @@ func TestAccountLineUsesTwoStatesAndResponsiveOptionalFields(t *testing.T) {
 	s := positiveFrame("test")
 	prefs := tuiprefs.Defaults()
 	wide := accountLine(s, prefs, 120)
-	for _, want := range []string{"WebVPN 已登录", "算力平台 已登录", "余额 124.5 积分", "运行 2 台"} {
+	for _, want := range []string{"WebVPN 已登录", "算力平台 已登录", "API 124.5 积分", "运行 2 台"} {
 		if !strings.Contains(wide, want) {
 			t.Fatal(wide)
 		}
 	}
+	comp := 999.22
+	s.ComputeBalance = &comp
+	dual := accountLine(s, prefs, 120)
+	if !strings.Contains(dual, "API 124.5 · 算力 999.22 积分") {
+		t.Fatalf("expected dual points in status bar, got %q", dual)
+	}
+	s.ComputeBalance = nil
 	for _, hidden := range []string{"实时", "缓存", "门户", s.Name, s.CampusID} {
 		if strings.Contains(wide, hidden) {
 			t.Fatal(wide)

@@ -109,16 +109,16 @@ func (w *workspace) leaderboardContent(page domain.PortalContent[domain.PortalLe
 		}
 	}
 	if d.Days > 0 {
-		v.facts = append(v.facts, fmt.Sprintf("统计周期：近 %d 天（低频参考榜）", d.Days))
+		v.facts = append(v.facts, fmt.Sprintf("近 %d 天", d.Days))
 	}
 	if embedded {
 		modeLabel := "模型热度榜"
-		nextLabel := "切换到用户用量榜"
+		nextLabel := "切到用户榜"
 		if *tab == "users" {
 			modeLabel = "用户用量榜"
-			nextLabel = "切换到模型热度榜"
+			nextLabel = "切到模型榜"
 		}
-		v.rows = append(v.rows, link("board-mode", "榜单切换  "+modeLabel, nextLabel, "", func() {
+		v.rows = append(v.rows, link("board-mode", modeLabel, nextLabel, "", func() {
 			if *tab == "models" {
 				*tab = "users"
 			} else {

@@ -238,6 +238,15 @@ func (u *usageScreen) portalContent(reply domain.PortalContent[domain.PortalUsag
 		}
 
 		v.rows = append(v.rows, sectionHeader("bill-compute", "裸算力积分（算力服务器）"))
+		compBal, compAt := w.effectiveComputeBalance()
+		compText := "按 → 切至「服务器账单」刷新"
+		if compBal != nil {
+			compText = domain.FormatPoints(compBal) + " 积分"
+			if compAt != "" {
+				compText += "（截至 " + compAt + "）"
+			}
+		}
+		v.rows = append(v.rows, w.staticMetric("compute-balance", "算力积分余额", compText)...)
 		v.rows = append(v.rows, w.staticMetric("servers", "当前服务器", u.serverBillingSummary())...)
 		v.rows = append(v.rows, w.staticMetric("compute-note", "账单核对", "按 → 切至「服务器账单」查扣费与账户流水")...)
 		return v

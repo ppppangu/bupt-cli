@@ -235,7 +235,6 @@ class Terminal:
 def open_create(t):
     t.send("2")
     t.expect("我的服务器", "机型与报价")
-    t.send(b"\x1b[C")  # → 后台任务
     t.send(b"\x1b[C")  # → 机型与报价
     t.expect("gpu-a")
     t.choose("gpu-a")
@@ -278,7 +277,7 @@ def journey(t, workdir):
     t.choose("仅停机（继续计费）")
     t.expect("确认仅停机（继续计费）")
     t.choose("确认仅停机（继续计费）")
-    t.expect("已停止", seconds=21)
+    t.expect("已停机", seconds=21)
     print("A: priced create → direct Enter confirm → SSH I/O → same TUI → confirmed stop", flush=True)
 
     # Jump straight to Tab 1 (大模型 API) from deep inside instance detail.

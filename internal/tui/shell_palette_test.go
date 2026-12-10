@@ -249,13 +249,13 @@ func TestSubTabBarMouseClickAndDirectChatEntryAndHumanFormatters(t *testing.T) {
 		t.Fatalf("expected 4 compute sub-tabs, got %d", len(w.subTabHits))
 	}
 	subLine := navLine(w, w.subTabY)
-	for _, want := range []string{"我的服务器", "后台任务", "机型与报价", "配额与配置"} {
+	for _, want := range []string{"我的服务器", "机型与报价", "后台任务", "配额与配置"} {
 		if !strings.Contains(subLine, want) {
 			t.Fatalf("compute sub-tab bar missing %q: %q", want, subLine)
 		}
 	}
-	// Click the 3rd sub-tab ("机型与报价").
-	catalogHit := w.subTabHits[2]
+	// Click the 2nd sub-tab ("机型与报价").
+	catalogHit := w.subTabHits[1]
 	w.mouse(tcell.NewEventMouse(catalogHit.left+1, w.subTabY, tcell.Button1, 0))
 	w.mouse(tcell.NewEventMouse(catalogHit.left+1, w.subTabY, tcell.ButtonNone, 0))
 	if w.current().command != "bupt compute catalog" {

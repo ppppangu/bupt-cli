@@ -215,6 +215,8 @@ func reduceAccount(old domain.AccountStatus, o domain.AccountObservation, now ti
 		id := domain.CampusNumber(o.CampusID)
 		if id == "" || v.CampusID != id {
 			v.Running = nil
+			v.ComputeBalance = nil
+			v.ComputeBalanceAt = ""
 		}
 		v.CampusID, v.Name, v.Balance = id, o.Name, o.Balance
 		v.ConsentRequired = o.ConsentRequired
@@ -232,7 +234,7 @@ func reduceAccount(old domain.AccountStatus, o domain.AccountObservation, now ti
 		}
 	}
 	if v.Platform != "authenticated" {
-		v.Name, v.CampusID, v.Balance, v.Running = "", "", nil, nil
+		v.Name, v.CampusID, v.Balance, v.ComputeBalance, v.ComputeBalanceAt, v.Running = "", "", nil, nil, "", nil
 		v.ConsentRequired = false
 	}
 	if v.VPN == "authenticated" || v.Platform == "authenticated" {
@@ -356,6 +358,25 @@ func (t accountTicket) instances(s domain.Snapshot) {
 	f.setLocked(v)
 	f.scheduleExpiryLocked()
 }
+func (t accountTicket) computeBalance(campusID string, balance *float64, observedAt string) {
+	f := t.feed
+	if f == nil || balance == nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	v := f.value.Effective(time.Now())
+	if f.closed || f.generation != t.generation || v.Platform != "authenticated" {
+		return
+	}
+	if campusID != "" && v.CampusID != "" && v.CampusID != domain.CampusNumber(campusID) {
+		return
+	}
+	b := *balance
+	v.ComputeBalance = &b
+	v.ComputeBalanceAt = observedAt
+	f.setLocked(v)
+}
 func (c *Controller) accountLogout(profile string) {
 	f, e := c.account(profile)
 	if e != nil {
@@ -391,7 +412,7 @@ func (f *accountFeed) close() {
 		v.VPN = "unknown"
 	}
 	v.ValidUntil = time.Time{}
-	v.Balance, v.Running, v.Name, v.CampusID = nil, nil, "", ""
+	v.Balance, v.ComputeBalance, v.ComputeBalanceAt, v.Running, v.Name, v.CampusID = nil, nil, "", nil, "", ""
 	v.ConsentRequired = false
 	f.setLocked(v)
 	f.mu.Unlock()

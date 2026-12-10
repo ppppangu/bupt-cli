@@ -56,10 +56,10 @@ func (f *trialForm) firstInput() string {
 func (f *trialForm) saveQuestion(text string) { f.input.Texts[0] = text }
 
 var trialTasks = []struct{ kind, title, detail string }{
-	{"chat", "对话", "输入问题，获取模型回复"},
-	{"embedding", "文本向量", "将一段或多段文本转换为向量"},
-	{"similarity", "语义相似度", "取两段文本的向量，在本机计算余弦相似度"},
-	{"rerank", "重排序", "按问题与各候选段落的相关性排序"},
+	{"chat", "对话", "直接流式对话，支持多轮上下文"},
+	{"embedding", "文本向量", "直接调用 Embedding 接口，实时显示向量维度与数值"},
+	{"similarity", "语义相似度", "直接调用两段文本向量，实时计算余弦相似度"},
+	{"rerank", "重排序", "直接调用 Rerank 接口，实时返回相关性打分与排序"},
 }
 
 func trialTitle(kind string) string {
@@ -320,7 +320,15 @@ func (w *workspace) trialWorkspaceWithTurns(p *page, f *trialForm, last trialOut
 		p = &page{}
 	}
 	p.custom = nil
-	p.title, p.bench, p.command, p.queryMethod = "对话与调试", "trial", "bupt help api model invoke --all", "portal.read"
+	kind := f.template.Kind
+	if f.similarity {
+		kind = "similarity"
+	}
+	pageTitle := "对话与调试"
+	if kind != "chat" {
+		pageTitle = trialTitle(kind) + "直调"
+	}
+	p.title, p.bench, p.command, p.queryMethod = pageTitle, "trial", "bupt help api model invoke --all", "portal.read"
 	p.filter, p.key, p.scroll, p.focus, p.reading = "", f.firstInput(), 0, 0, false
 	owner := w.bar.snapshot.CampusID
 	if f.template.Kind == "chat" {
@@ -469,7 +477,7 @@ func (w *workspace) trialInputRows(v *content, f *trialForm, submit func()) {
 func (w *workspace) trialLimitRow(v *content, f *trialForm) {
 	switch f.template.Kind {
 	case "chat":
-		v.rows = append(v.rows, w.trialNumber("max", "输出上限（Token）", &f.input.MaxTokens, 1, 4096, func() { w.saveModelDraft(f) }))
+		v.rows = append(v.rows, w.trialNumber("max", "输出上限（Token）", &f.input.MaxTokens, 1, 8192, func() { w.saveModelDraft(f) }))
 	case "rerank":
 		if f.input.TopN > len(f.input.Documents) {
 			f.input.TopN = 0
@@ -561,7 +569,8 @@ func (w *workspace) trialContent(p *page, f *trialForm, o trialOptions, last *tr
 	if f.similarity {
 		kind = "similarity"
 	}
-	meta := "每百万 Token · 输入 " + ntext(f.model.InputPrice) + " / 输出 " + ntext(f.model.OutputPrice) + " 积分"
+	p.title = trialTitle(kind) + "直调"
+	meta := "直接在线调用 · 输入 " + ntext(f.model.InputPrice) + " / 输出 " + ntext(f.model.OutputPrice) + " 积分/百万 Token"
 	if f.model.Context != "" {
 		meta += " · 上下文 " + f.model.Context
 	}
@@ -586,51 +595,10 @@ func (w *workspace) trialContent(p *page, f *trialForm, o trialOptions, last *tr
 			w.notice = "草稿已保存，请补全输入或选择可用密钥后发送"
 		}
 	}
+	v.rows = append(v.rows, sectionHeader("trial-input", "请求输入"))
 	w.trialInputRows(&v, f, sendAction)
-	ready := !w.Cached && !p.loading && o.keyProblem == "" && p.problemCode == "" && !w.needsLogin() && !w.bar.snapshot.Effective(time.Now()).ConsentRequired
-	send := row{key: "send", title: "发送请求", detail: "按用量计费"}
-	switch {
-	case p.submitting:
-		send.detail = "已提交，正在等待模型回复…"
-	case w.Cached:
-		send.detail = "离线草稿"
-	case o.keyProblem != "":
-		send.detail = o.keyProblem
-	case p.loading:
-		send.detail = "正在读取密钥…"
-	case !ready:
-		send.detail = "请先完成账号验证"
-	case last.unknown && !last.acknowledged:
-		send.detail = "结果未知，请先核查用量"
-	case at < 0:
-		send.detail = "请先选择可用密钥"
-	default:
-		if _, e := f.model.TrialRequest(f.input); e == nil {
-			send = primaryLink("send", "发送请求", "按用量计费", cmdline(f.args(true)...), func() { w.submitTrial(p, f, last) })
-			send.verb = "发送"
-		} else {
-			send.detail = "请先补全输入"
-		}
-	}
-	v.rows = append(v.rows, send)
-	if !w.Cached && f.template.Kind != "embedding" {
-		v.rows = append(v.rows, link("clear-draft", "清除本机参数草稿", "恢复输出上限或返回条数的默认值", "", func() {
-			if w.clearDraft("model/" + w.draftSlot(f)) {
-				f.input.MaxTokens, f.input.TopN = f.template.Sample.MaxTokens, 0
-				w.notice = "已清除本机参数草稿"
-			}
-		}))
-	}
-	if !w.Cached && ready && len(keys) == 0 {
-		v.rows = append(v.rows, navLink("create-key", "创建调用密钥", "仅授权当前模型，完成后继续调试", "bupt api key create", func() { w.createTrialKey(p, f) }))
-	} else if !w.Cached && !p.loading {
-		v.rows = append(v.rows, link("key", "调用密钥", cmp.Or(f.keyName, "选择已授权的密钥"), "bupt api key", func() { w.selectTrialKey(p, f, o.keys, false) }))
-	}
-	v.rows = append(v.rows, link("model", "更换模型", f.model.ID, "bupt api model", func() { w.changeTrialModel(f) }))
-	w.trialLimitRow(&v, f)
-	v.rows = append(v.rows, link("task", "切换调试任务", trialTitle(kind), "bupt api model", func() { w.changeTask(p, f) }))
-	v.rows = append(v.rows, link("sample", "填入示例", f.template.Title, "", func() {
-		fill := func() { f.input = copyTrial(f.template.Sample); w.notice = "已填入示例，可继续编辑" }
+	v.rows = append(v.rows, link("sample", "填入内置示例", f.template.Title+"（一键填充可直接测试）", "", func() {
+		fill := func() { f.input = copyTrial(f.template.Sample); w.notice = "已填入示例，按 F2 或选「发送请求」即可直接调用" }
 		nonempty := strings.TrimSpace(f.input.Query+strings.Join(f.input.Texts, "")+strings.Join(f.input.Documents, "")) != ""
 		if !nonempty {
 			fill()
@@ -639,11 +607,63 @@ func (w *workspace) trialContent(p *page, f *trialForm, o trialOptions, last *tr
 		w.picker("用示例覆盖当前输入？", func() content {
 			return content{rows: []row{link("back", "保留当前输入", "", "", w.back), link("replace", "覆盖并填入示例", "", "", func() { w.back(); fill() })}}
 		})
-	}), navLink("code", "生成调用代码", "沿用模型、参数和输入", "bupt api guide", func() { w.switchWorkbench("code", f) }))
-	v.panelTitle = "最近一次结果"
+	}))
+	ready := !w.Cached && !p.loading && o.keyProblem == "" && p.problemCode == "" && !w.needsLogin() && !w.bar.snapshot.Effective(time.Now()).ConsentRequired
+	send := row{key: "send", title: "发送请求", detail: "按用量计费"}
 	switch {
 	case p.submitting:
-		v.panel = []string{"请求已提交，正在等待回复…"}
+		send.detail = "已提交，正在等待网关返回结果…"
+	case w.Cached:
+		send.detail = "离线草稿（在线模式可直接调用）"
+	case o.keyProblem != "":
+		send.detail = o.keyProblem
+	case p.loading:
+		send.detail = "正在读取可用密钥…"
+	case !ready:
+		send.detail = "请先完成账号验证"
+	case last.unknown && !last.acknowledged:
+		send.detail = "结果未知，请先核查用量"
+	case at < 0:
+		if len(keys) == 0 {
+			send = primaryLink("send", "发送请求", "暂无此模型密钥 · 回车一键创建后即可发送", "bupt api key create", func() {
+				w.notice = "请先为此模型创建一把调用密钥"
+				w.createTrialKey(p, f)
+			})
+		} else {
+			send = primaryLink("send", "发送请求", "未选密钥 · 回车选择可用密钥", "bupt api key", func() {
+				w.selectTrialKey(p, f, o.keys, false)
+			})
+		}
+	default:
+		if _, e := f.model.TrialRequest(f.input); e == nil {
+			send = primaryLink("send", "发送请求", "直接调用网关并显示结果（按用量计费 · F2）", cmdline(f.args(true)...), func() { w.submitTrial(p, f, last) })
+			send.verb = "发送"
+		} else {
+			send.detail = "请先填写上方输入（或点「填入内置示例」）"
+		}
+	}
+	v.rows = append(v.rows, sectionHeader("trial-run", "直接发起调用"), send)
+	v.rows = append(v.rows, sectionHeader("trial-cfg", "模型与密钥"))
+	if !w.Cached && ready && len(keys) == 0 {
+		v.rows = append(v.rows, navLink("create-key", "创建调用密钥", "仅授权当前模型，完成后直接返回调用", "bupt api key create", func() { w.createTrialKey(p, f) }))
+	} else if !w.Cached && !p.loading {
+		v.rows = append(v.rows, link("key", "调用密钥", cmp.Or(f.keyName, "选择已授权的密钥"), "bupt api key", func() { w.selectTrialKey(p, f, o.keys, false) }))
+	}
+	v.rows = append(v.rows, link("model", "更换模型", f.model.ID, "bupt api model", func() { w.changeTrialModel(f) }))
+	w.trialLimitRow(&v, f)
+	v.rows = append(v.rows, link("task", "切换调试任务", trialTitle(kind), "bupt api model", func() { w.changeTask(p, f) }))
+	if !w.Cached && f.template.Kind != "embedding" {
+		v.rows = append(v.rows, link("clear-draft", "恢复默认参数", "重置返回条数等本机参数草稿", "", func() {
+			if w.clearDraft("model/" + w.draftSlot(f)) {
+				f.input.MaxTokens, f.input.TopN = f.template.Sample.MaxTokens, 0
+				w.notice = "已恢复默认参数"
+			}
+		}))
+	}
+	v.panelTitle = "实时调用结果"
+	switch {
+	case p.submitting:
+		v.panel = []string{"请求已发出，正在等待网关返回结果…"}
 	case last.result != nil:
 		r := last.result
 		v.panelTitle += " · 成功 · " + r.Model
@@ -653,8 +673,11 @@ func (w *workspace) trialContent(p *page, f *trialForm, o trialOptions, last *tr
 			v.panel = v.panel[:n-1]
 		}
 		body := func() string { data, _ := json.MarshalIndent(r, "", "  "); return string(data) }
-		v.rows = append(v.rows, link("details", "展开或收起完整结果", "输入输出用量、耗时及完整返回值", "", func() { last.expanded = !last.expanded }))
-		v.rows = append(v.rows, link("copy", "复制结果", "复制可读结果", "", func() { w.copySnippet(last.summary) }), link("export", "导出结果 JSON", "保存完整回复、向量或排序", "", func() { w.saveSnippet(body()) }))
+		v.rows = append(v.rows, sectionHeader("trial-out", "结果操作"),
+			link("details", "展开或收起完整结果", "输入输出用量、耗时及完整返回值", "", func() { last.expanded = !last.expanded }),
+			link("copy", "复制结果", "复制可读结果", "", func() { w.copySnippet(last.summary) }),
+			link("export", "导出结果 JSON", "保存完整向量或排序 JSON", "", func() { w.saveSnippet(body()) }),
+		)
 		if last.expanded {
 			v.rows = append(v.rows, link("copy-full", "复制完整结果 JSON", "", "", func() { w.copySnippet(body()) }))
 			v.panel = nil
@@ -675,7 +698,16 @@ func (w *workspace) trialContent(p *page, f *trialForm, o trialOptions, last *tr
 			v.rows = append([]row{navLink("usage", "核查近期 API 用量", "本次提交编号 "+last.reference, "bupt api usage --days 7", func() { w.trialUsage(last) })}, v.rows...)
 		}
 	default:
-		v.panel = []string{"发送后在这里查看回复。"}
+		switch kind {
+		case "embedding":
+			v.panel = []string{"发送后在此直接显示返回的向量维度、前几维数值、Token 用量与耗时。"}
+		case "similarity":
+			v.panel = []string{"发送后在此直接显示两段文本的余弦相似度得分、向量维度与耗时。"}
+		case "rerank":
+			v.panel = []string{"发送后在此直接显示按相关性打分重排后的候选顺序与耗时。"}
+		default:
+			v.panel = []string{"发送后在此直接显示网关返回结果。"}
+		}
 	}
 	return v
 }

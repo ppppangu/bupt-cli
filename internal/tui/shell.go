@@ -49,8 +49,8 @@ var apiSubViews = []exampleChoice{
 
 var computeSubViews = []exampleChoice{
 	{"instances", "我的服务器"},
-	{"jobs", "后台任务"},
 	{"catalog", "机型与报价"},
+	{"jobs", "后台任务"},
 	{"quota", "配额与配置"},
 }
 
@@ -401,7 +401,7 @@ func (w *workspace) newAPIRootPage() *page {
 			buildLauncher := func(catalog []domain.PortalModel) content {
 				v := content{
 					subTabs: subTabs(),
-					facts:   []string{"选择调试方式后按 Enter 进入交互台（可按 ←/→ 自由切回其他页签）。"},
+					facts:   []string{"直接调用学校 API 网关并实时展示返回结果（按用量计费）；复制接入代码请切到「接入代码」。"},
 					empty:   "当前目录暂无支持在线调试的模型。",
 				}
 				chatModels := supportedModels(catalog, "chat")
@@ -410,9 +410,9 @@ func (w *workspace) newAPIRootPage() *page {
 					idx := max(0, slices.IndexFunc(chatModels, func(m domain.PortalModel) bool { return m.Health == "ok" }))
 					defaultChat = chatModels[idx].ID
 				}
-				chatRow := primaryLink("trial-chat", "开始多轮流式对话", "默认模型 "+defaultChat+" · 回车进入对话台（按用量计费）", "bupt help api model invoke --all", w.openDirectChatTrial)
+				chatRow := primaryLink("trial-chat", "开始多轮流式对话", "默认模型 "+defaultChat+" · 直接流式对话，支持多轮上下文", "bupt help api model invoke --all", w.openDirectChatTrial)
 				chatRow.forward = true
-				v.rows = append(v.rows, sectionHeader("trial-quick", "对话测试"), chatRow)
+				v.rows = append(v.rows, sectionHeader("trial-quick", "流式对话调用"), chatRow)
 				var other []row
 				for _, task := range trialTasks {
 					if task.kind == "chat" {
@@ -425,9 +425,9 @@ func (w *workspace) newAPIRootPage() *page {
 					}
 					detail := task.detail
 					if len(models) > 0 {
-						detail += fmt.Sprintf("（%d 个可用模型）", len(models))
+						detail += fmt.Sprintf("（%d 个模型）", len(models))
 					}
-					other = append(other, navLink("trial-"+kind, task.title, detail, "bupt help api model invoke --all", func() {
+					other = append(other, navLink("trial-"+kind, task.title+"直调", detail, "bupt help api model invoke --all", func() {
 						if len(catalog) > 0 {
 							w.openTaskTrial(kind, catalog)
 						} else {
@@ -436,7 +436,7 @@ func (w *workspace) newAPIRootPage() *page {
 					}))
 				}
 				if len(other) > 0 {
-					v.rows = append(v.rows, sectionHeader("trial-other", "专项任务调试"))
+					v.rows = append(v.rows, sectionHeader("trial-other", "向量与重排直接调用"))
 					v.rows = append(v.rows, other...)
 				}
 				return v
@@ -515,7 +515,7 @@ func (w *workspace) newAPIRootPage() *page {
 }
 
 // newComputeRootPage builds Tab 2 (算力服务器) with a clickable top sub-tab bar:
-// 我的服务器 | 后台任务 | 机型与报价 | 配额与配置.
+// 我的服务器 | 机型与报价 | 后台任务 | 配额与配置.
 func (w *workspace) newComputeRootPage() *page {
 	sub := "instances"
 	var catLoaded, catLoading bool
@@ -714,8 +714,9 @@ func (w *workspace) jobsView() content {
 	}
 	v.rows = append(v.rows,
 		sectionHeader("jobs-records", "审批与执行记录"),
-		navLink("runs", "全部运行周期", fmt.Sprintf("%d 条 · 服务器生命周期与后台任务", len(w.report.Runs)), "bupt compute job ls", func() { w.runsPage("", false) }),
-		navLink("tasks", "平台操作记录", fmt.Sprintf("%d 个待确认 · 申请、启动与释放回执", w.report.PendingTasks), "bupt compute task ls", w.tasks),
+		navLink("tasks", "平台操作回执", fmt.Sprintf("%d 个待确认 · 创建、启动、释放与删机回执", w.report.PendingTasks), "bupt compute task ls", w.tasks),
+		navLink("requests", "平台审批申请", "查看我的配额提额与资源审批进度", "bupt compute request", func() { w.computeList("request", "平台审批申请", "request", 1) }),
+		navLink("runs", "运行与托管记录", fmt.Sprintf("%d 条 · 服务器生命周期与后台任务历史", len(w.report.Runs)), "bupt compute job ls", func() { w.runsPage("", false) }),
 		navLink("audit", "控制器事件日志", "按时间排查本地或远程控制器记录", "bupt compute audit ls", w.audit),
 	)
 	return v

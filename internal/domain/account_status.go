@@ -29,6 +29,8 @@ type AccountStatus struct {
 	Name              string    `json:"name,omitempty"`
 	CampusID          string    `json:"campus_id,omitempty"`
 	Balance           *float64  `json:"balance,omitempty"`
+	ComputeBalance    *float64  `json:"compute_balance,omitempty"`
+	ComputeBalanceAt  string    `json:"compute_balance_at,omitempty"`
 	Running           *int      `json:"running,omitempty"`
 }
 
@@ -62,7 +64,7 @@ func (s AccountStatus) Effective(now time.Time) AccountStatus {
 		if s.Platform == "authenticated" {
 			s.Platform = "unknown"
 		}
-		s.Name, s.CampusID, s.Balance, s.Running = "", "", nil, nil
+		s.Name, s.CampusID, s.Balance, s.ComputeBalance, s.ComputeBalanceAt, s.Running = "", "", nil, nil, "", nil
 		s.ConsentRequired = false
 		s.ValidUntil = time.Time{}
 		s.RunningValidUntil = time.Time{}

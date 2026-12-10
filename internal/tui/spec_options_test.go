@@ -321,7 +321,6 @@ func TestComputeLiveRefreshEstimateAndResizePickers(t *testing.T) {
 	// 1) Tab 2 机型与报价 refreshes live and pressing 'r' forces fresh reload.
 	w := fixtureWorkspace(t, b)
 	navType(w, "2")
-	navPress(w, tcell.KeyRight) // → 后台任务
 	navPress(w, tcell.KeyRight) // → 机型与报价
 	waitFor(t, w, func() bool { return overviewCalls.Load() >= 1 })
 	firstCalls := overviewCalls.Load()
@@ -369,5 +368,163 @@ func TestComputeLiveRefreshEstimateAndResizePickers(t *testing.T) {
 	res, _ := resizePreview["resources"].(map[string]any)
 	if res["gpu"] != "0.1" || res["cpu"] != "2" || res["memory"] != "6144" {
 		t.Fatalf("resize to default bundle must keep explicit values, got %v", res)
+	}
+}
+
+func TestModelFilterCanResetBackToAllTasks(t *testing.T) {
+	b := &fixtureBackend{reply: func(_ context.Context, method string, p map[string]any) (any, error) {
+		if method == "portal.read" && p["section"] == "model" {
+			return domain.PortalPage{
+				Section: "model",
+				Models: []domain.PortalModel{
+					{ID: "deepseek-v4-flash", Kind: "chat"},
+					{ID: "bge-m3", Kind: "embedding"},
+					{ID: "jina-reranker-m0", Kind: "rerank"},
+				},
+			}, nil
+		}
+		return domain.PortalPage{}, nil
+	}}
+	w := fixtureWorkspace(t, b)
+	w.current().setSubView("models")
+	waitFor(t, w, func() bool { return !w.current().loading })
+	if _, ok := objectRow(t, w, "bge-m3"); !ok {
+		t.Fatal("initial all-models list should include bge-m3")
+	}
+	// Filter to chat only.
+	click(t, w, "filter-task")
+	click(t, w, "chat")
+	if _, ok := objectRow(t, w, "bge-m3"); ok {
+		t.Fatal("chat filter should hide embedding models")
+	}
+	if _, ok := objectRow(t, w, "deepseek-v4-flash"); !ok {
+		t.Fatal("chat filter should keep chat models")
+	}
+	// Reset back to "全部任务" via Enter (previously silently failed due to empty key!).
+	click(t, w, "filter-task")
+	if _, ok := objectRow(t, w, "__all__"); !ok {
+		t.Fatal("filter picker must assign non-empty key __all__ to 全部任务")
+	}
+	click(t, w, "__all__")
+	if _, ok := objectRow(t, w, "bge-m3"); !ok {
+		t.Fatal("resetting filter back to 全部任务 did not restore all models")
+	}
+}
+
+func TestLeaderboardSimplifiedFirstRowAndDualPointsAccountDetail(t *testing.T) {
+	apiBal, freeQuota := 999.99, 1000.0
+	b := &fixtureBackend{reply: func(_ context.Context, method string, p map[string]any) (any, error) {
+		switch method {
+		case "portal.read":
+			switch p["section"] {
+			case "leaderboard":
+				return map[string]any{"data": map[string]any{
+					"windowDays":       7,
+					"modelLeaderboard": []map[string]any{{"rank": 1, "model": "deepseek-v4-flash", "sharePercent": 60.0}},
+					"userLeaderboard":  []map[string]any{},
+				}}, nil
+			case "account":
+				return domain.PortalPage{
+					Section: "account",
+					Account: &domain.PortalAccount{
+						SID:       "cas_2026010502",
+						Name:      "王宇",
+						Balance:   &apiBal,
+						FreeQuota: &freeQuota,
+					},
+				}, nil
+			}
+		case "compute.read":
+			if p["section"] == "billing.history" {
+				return map[string]any{
+					"items": []map[string]any{{"balance": 999.22, "createdAt": "2026-11-20 11:25:48"}},
+				}, nil
+			}
+		}
+		return domain.PortalPage{}, nil
+	}}
+	w := fixtureWorkspace(t, b)
+	// Leaderboard embedded mode uses concise switch row.
+	w.current().setSubView("leaderboard")
+	waitFor(t, w, func() bool { return !w.current().loading })
+	lv := w.view(w.current())
+	row, ok := findPortalRow(lv, "board-mode")
+	if !ok || row.title != "模型热度榜" || row.detail != "切到用户榜" {
+		t.Fatalf("expected concise leaderboard row (problem=%q rows=%+v), got %+v", w.current().problem, lv.rows, row)
+	}
+
+	// Campus account detail displays BOTH API points and compute server points distinctly.
+	w.accountDetailPage()
+	waitFor(t, w, func() bool { return !w.current().loading })
+	v := w.view(w.current())
+	apiRow, ok1 := findPortalRow(v, "大模型 API 积分")
+	compRow, ok2 := findPortalRow(v, "算力服务器积分")
+	if !ok1 || !strings.Contains(apiRow.detail, "999.99") || !strings.Contains(apiRow.detail, "1000") {
+		t.Fatalf("missing API points row in account detail: %+v", apiRow)
+	}
+	if !ok2 || !strings.Contains(compRow.detail, "999.22") || !strings.Contains(compRow.detail, "2026-11-20") {
+		t.Fatalf("missing compute points row in account detail: %+v", compRow)
+	}
+}
+
+func TestComputeTreeStatesAndNonChatDirectTrial(t *testing.T) {
+	embed := domain.PortalModel{ID: "bge-large-zh-v1.5", Kind: "embedding"}
+	b := &fixtureBackend{reply: func(_ context.Context, method string, p map[string]any) (any, error) {
+		if method == "portal.read" && p["section"] == "key" {
+			return domain.PortalPage{Section: "key", Keys: []domain.PortalKey{{ID: "k1", Name: "23", Status: "active", Stored: true, Models: []string{embed.ID}}}}, nil
+		}
+		return domain.PortalPage{}, nil
+	}}
+	w := fixtureWorkspace(t, b)
+
+	// 1) Non-chat embedding trial page is purely direct invocation (no "code" generator row, task-specific title).
+	tmpl, _ := domain.TrialFor(embed)
+	w.modelPlayground(embed, tmpl)
+	waitFor(t, w, func() bool { return !w.current().loading })
+	tv := w.view(w.current())
+	if w.current().title != "文本向量直调" {
+		t.Fatalf("expected task-specific title 文本向量直调, got %q", w.current().title)
+	}
+	if _, hasCode := findPortalRow(tv, "code"); hasCode {
+		t.Fatal("direct embedding trial page should not mix code generation button")
+	}
+	w.back()
+
+	// 2) Compute server states: no contradictory labels, no duplicate release buttons, direct resize in recycle bin.
+	compBal := 999.22
+	w.report.ComputeBalance = &compBal
+	w.report.Capacity = sampleCampusCapacity(1, 1)
+	w.report.Instances = []domain.Instance{
+		{ID: "1", Name: "queuing-srv", State: "reserve_queuing", Reserved: false, Managed: true},
+		{ID: "2", Name: "recycle-srv", State: "stopped", Reserved: false, Managed: true, SpecID: "1226046514925568", Nodes: []domain.Node{{ID: "n1", Name: "n1"}}},
+		{ID: "3", Name: "stopped-res", State: "stopped", Reserved: true, Managed: true},
+	}
+	iv := w.instances()
+	if !strings.Contains(strings.Join(iv.facts, "\n"), "算力积分 999.22") || !strings.Contains(strings.Join(iv.facts, "\n"), "实例配额已满") {
+		t.Fatalf("instances home should display compute balance and full quota warning: %v", iv.facts)
+	}
+	qRow, _ := findPortalRow(iv, "1")
+	if strings.Contains(qRow.detail, "回收站") || strings.Contains(qRow.detail, "SSH 已停止") {
+		t.Fatalf("queuing instance must not show contradictory recycle/SSH labels: %+v", qRow)
+	}
+
+	// Recycle bin instance: has restore + resize-direct + delete, and NO bogus "down" button.
+	w.instancePage("2")
+	rv := w.view(w.current())
+	rKeys := computeKeys(rv.rows)
+	if !slices.Contains(rKeys, "restore") || !slices.Contains(rKeys, "resize-direct") || !slices.Contains(rKeys, "delete") {
+		t.Fatalf("recycle bin instance missing expected actions: %v", rKeys)
+	}
+	if slices.Contains(rKeys, "down") || slices.Contains(rKeys, "release") {
+		t.Fatalf("recycle bin instance must not show stop/release buttons: %v", rKeys)
+	}
+	w.back()
+
+	// Stopped + reserved instance: has ONLY ONE release button (down), NOT duplicate release + down.
+	w.instancePage("3")
+	sv := w.view(w.current())
+	sKeys := computeKeys(sv.rows)
+	if slices.Contains(sKeys, "down") && slices.Contains(sKeys, "release") {
+		t.Fatalf("stopped reserved instance duplicated down and release buttons: %v", sKeys)
 	}
 }

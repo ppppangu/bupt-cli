@@ -736,11 +736,23 @@ func (w *workspace) resizeNodeForm(i domain.Instance, n domain.Node) {
 		args := []string{"compute", "instance", "resize", "--node=" + nodeID}
 		vals := map[string]string{"node": nodeID}
 		var summary []string
+		if len(schema.Bundles) > 0 {
+			if cur, ok := schema.selectedBundle(d.resources); ok {
+				summary = append(summary, cur.Label)
+			}
+		}
+		for _, ch := range schema.Choices {
+			if val := d.resources[ch.FlagKey]; val != "" {
+				summary = append(summary, ch.Label+" "+formatConstraintValue(ch.Type, val))
+			}
+		}
 		for _, k := range orderedKeys(d.resources) {
 			if val := d.resources[k]; val != "" {
 				vals[k] = val
 				args = append(args, "--"+k+"="+val)
-				summary = append(summary, k+"="+val)
+				if len(summary) == 0 {
+					summary = append(summary, k+"="+val)
+				}
 			}
 		}
 		args = append(args, "--", target)

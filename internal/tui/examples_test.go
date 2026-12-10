@@ -280,14 +280,11 @@ func TestModelToPythonKeepsModelAndNamedKey(t *testing.T) {
 	if w.current().bench != "code" {
 		t.Fatal("key selection navigated away")
 	}
-	open("config")
 	w.view(w.current())
-	if !strings.Contains(w.current().copyText, "course-id") || !strings.Contains(w.current().copyText, "BUPT_API_KEY") {
-		t.Fatal(w.current().copyText)
+	if _, ok := findPortalRow(w.view(w.current()), "config"); ok {
+		t.Fatal("redundant env toggle row should be removed")
 	}
-	open("config")
-	w.view(w.current())
-	if got := w.current().copyText; !strings.Contains(got, id) || !strings.Contains(got, "urllib.request") || strings.Contains(got, "another-chat") {
+	if got := w.current().copyText; !strings.Contains(got, "course-id") || !strings.Contains(got, "BUPT_API_KEY") || !strings.Contains(got, "Authorization") || !strings.Contains(got, id) || !strings.Contains(got, "urllib.request") || strings.Contains(got, "another-chat") {
 		t.Fatal(got)
 	}
 }
@@ -333,7 +330,7 @@ func TestWorkbenchRoundTripPreservesCodeContextAndModalCancellation(t *testing.T
 	expected := w.view(code)
 	body := code.copyText
 	key, _ := findPortalRow(expected, "setup")
-	if key.detail != "课程" || !strings.Contains(body, "我的代码输入") {
+	if !strings.HasPrefix(key.detail, "课程") || !strings.Contains(body, "我的代码输入") || !strings.Contains(body, "course") {
 		t.Fatal(key, body)
 	}
 	// Chat -> 'g' transfers edited draft into code workbench and preserves Python format.

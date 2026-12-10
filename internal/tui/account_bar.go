@@ -256,10 +256,25 @@ func accountLine(s domain.AccountStatus, prefs tuiprefs.Settings, width int) str
 		}
 	}
 	if s.Platform != "authenticated" {
-		s.Name, s.CampusID, s.Balance, s.Running = "", "", nil, nil
+		s.Name, s.CampusID, s.Balance, s.ComputeBalance, s.Running = "", "", nil, nil, nil
 	}
 	if prefs.ShowBalance {
-		add("余额 " + domain.FormatPoints(s.Balance) + " 积分")
+		apiText := domain.FormatPoints(s.Balance)
+		if s.ComputeBalance != nil {
+			compText := domain.FormatPoints(s.ComputeBalance)
+			full := "API " + apiText + " · 算力 " + compText + " 积分"
+			compact := "API " + apiText + " · 算力 " + compText
+			switch {
+			case uniseg.StringWidth(line)+3+uniseg.StringWidth(full) <= width:
+				add(full)
+			case uniseg.StringWidth(line)+3+uniseg.StringWidth(compact) <= width:
+				add(compact)
+			default:
+				add("API " + apiText + " 积分")
+			}
+		} else {
+			add("API " + apiText + " 积分")
+		}
 	}
 	if prefs.ShowRunning {
 		running := "—"
@@ -307,7 +322,7 @@ func (w *workspace) topbarSettings() {
 			field      func(*tuiprefs.Settings) *bool
 		}
 		fields := []toggle{
-			{"balance", "剩余积分", func(p *tuiprefs.Settings) *bool { return &p.ShowBalance }},
+			{"balance", "积分余额（API / 算力）", func(p *tuiprefs.Settings) *bool { return &p.ShowBalance }},
 			{"running", "运行服务器数", func(p *tuiprefs.Settings) *bool { return &p.ShowRunning }},
 			{"name", "姓名", func(p *tuiprefs.Settings) *bool { return &p.ShowName }},
 			{"campus_id", "学工号", func(p *tuiprefs.Settings) *bool { return &p.ShowCampusID }},

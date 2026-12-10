@@ -282,6 +282,43 @@ func TestCleanupWaitsForLateRestoreBeforeReleasing(t *testing.T) {
 	}
 }
 
+func TestCancelQueueAllowedDuringPendingReserveQueuing(t *testing.T) {
+	c, school, _ := lifecycleController(t)
+	school.snap.Instances = []domain.Instance{{
+		ID: "20", Name: "existing", OwnerID: "7", UserID: "7", GroupID: "0", SpecID: "9",
+		State: "reserve_queuing", ReserveType: "auto", Reserved: false,
+		Nodes: []domain.Node{{ID: "40", Role: "workStation", Resources: map[string]any{"cpu": "2"}}},
+	}}
+	// Simulate an in-flight restore task that placed the server into reserve_queuing.
+	restoreTask := domain.TaskRecord{
+		ID:        "restore-queuing-1",
+		Profile:   "test",
+		Operation: "restore",
+		State:     "uncertain",
+		Request:   domain.TaskRequest{ID: "restore-queuing-1", Type: "AppReserveTask", TargetID: "20", UserID: "7"},
+	}
+	if err := c.Store.PutTask(restoreTask); err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.manualInstance(t.Context(), "test", "cancel-queue", lifecycleParams(map[string]any{
+		"target": "20", "idempotency_key": "cancel-stuck-queue", "wait": false,
+	}))
+	if err != nil {
+		t.Fatalf("cancel-queue must not deadlock on pending restore task during reserve_queuing: %v", err)
+	}
+	task := out.(domain.TaskRecord)
+	if task.Request.Type != "CancelAppReserveQueuingTask" {
+		t.Fatalf("expected CancelAppReserveQueuingTask, got %+v", task)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && school.count("CancelAppReserveQueuingTask") == 0 {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if school.count("CancelAppReserveQueuingTask") != 1 {
+		t.Fatalf("expected CancelAppReserveQueuingTask to be submitted, got %d", school.count("CancelAppReserveQueuingTask"))
+	}
+}
+
 func TestInstanceEventsSeparatesSchoolReceiptsAndLocalHistory(t *testing.T) {
 	c, school, _ := lifecycleController(t)
 	fixtureActiveRun(t, c, school, false)

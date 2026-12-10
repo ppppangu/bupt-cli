@@ -352,10 +352,10 @@ func GenerateDemoFrames(dir string) error {
 	if e := j.frame("compute-home"); e != nil {
 		return e
 	}
-	if e := j.runeKey(']', "jobs-subtab"); e != nil { // 后台任务
+	if e := j.runeKey(']', "catalog"); e != nil { // 机型与报价
 		return e
 	}
-	if e := j.runeKey(']', "catalog"); e != nil { // 机型与报价
+	if e := j.runeKey(']', "jobs-subtab"); e != nil { // 后台任务
 		return e
 	}
 	if e := j.runeKey('[', "back-to-jobs"); e != nil {

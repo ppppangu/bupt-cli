@@ -19,22 +19,31 @@ func (w *workspace) lifecycleRows(v *content, i domain.Instance) {
 			w.review(change{title: title, method: "instance." + key, args: args, params: map[string]any{"target": id}, facts: []string{i.Name + " · " + id, detail}, task: true})
 		}))
 	}
-	if i.State == "running" || i.Reserved || i.Managed {
-		down := withHotkey(dangerLink("down", "停止并释放算力", "停止计算计费，磁盘保留在回收站", cmdline("compute", "lease", "end", id, "--cleanup", "release"), func() { w.endReview(i) }), 'x')
-		down.verb = "停机释放"
-		v.rows = append(v.rows, down)
+	if strings.Contains(i.State, "queu") {
+		action("cancel-queue", "取消排队", "撤回当前正在等待的资源申请")
+		return
+	}
+	if isInstanceTransitioning(i.State) {
+		return
 	}
 	if i.State == "running" {
+		down := withHotkey(dangerLink("down", "停止并释放算力", "停止计算计费，磁盘与环境保留在回收站", cmdline("compute", "lease", "end", id, "--cleanup", "release"), func() { w.endReview(i) }), 'x')
+		down.verb = "停机释放"
+		v.rows = append(v.rows, down)
 		action("stop", "仅停机（继续计费）", domain.BillingNoticeStop)
 		v.rows = append(v.rows, link("restart", "重启服务器", "保留当前运行时限，运行中的程序会中断", cmdline("compute", "instance", "restart", id), func() {
 			w.review(change{title: "重启服务器", method: "instance.restart", args: []string{"compute", "instance", "restart", id}, params: map[string]any{"target": id}, facts: []string{"同一服务器停机并重新启动。正在运行的任务会中断。"}})
 		}))
+		return
 	}
 	if i.State == "stopped" && i.Reserved {
-		action("release", "释放算力（停止计费）", "归还计算预留，磁盘与环境保留在回收站。")
-	}
-	if strings.Contains(i.State, "queu") {
-		action("cancel-queue", "取消排队", "撤回当前正在等待的资源申请。")
+		if i.Managed {
+			down := withHotkey(dangerLink("down", "释放算力（停止计费）", "归还计算预留并停止计费，磁盘保留在回收站", cmdline("compute", "lease", "end", id, "--cleanup", "release"), func() { w.endReview(i) }), 'x')
+			down.verb = "释放算力"
+			v.rows = append(v.rows, down)
+		} else {
+			action("release", "释放算力（停止计费）", "归还计算预留，磁盘与环境保留在回收站")
+		}
 	}
 }
 func (w *workspace) nodeSnapshots(i domain.Instance, n domain.Node) {

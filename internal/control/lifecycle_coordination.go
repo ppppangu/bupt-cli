@@ -122,6 +122,7 @@ func (c *Controller) prepareManualTask(ctx context.Context, profile, op string, 
 	if op == "delete" && p.String("confirm") != string(i.ID) {
 		return domain.TaskRecord{}, domain.E("CONFIRM_REQUIRED", "请用 --confirm INSTANCE_ID 确认目标")
 	}
+	queue := strings.Contains(i.State, "queuing")
 	if t, err := c.pendingInstanceTask(ctx, profile, i); err != nil {
 		return t, err
 	} else if t.ID != "" {
@@ -129,7 +130,9 @@ func (c *Controller) prepareManualTask(ctx context.Context, profile, op string, 
 			err = c.Store.Put("task_keys", id, taskAlias{TaskID: t.ID, Hash: hash})
 			return t, err
 		}
-		return t, lifecycleBusy(t)
+		if !(op == "cancel-queue" && queue && allocatingTask(t.Operation)) {
+			return t, lifecycleBusy(t)
+		}
 	}
 
 	r, err := c.GetRun(profile, string(i.ID))
@@ -137,8 +140,7 @@ func (c *Controller) prepareManualTask(ctx context.Context, profile, op string, 
 		return domain.TaskRecord{}, err
 	}
 	active := err == nil && !managedRunTerminal(r.State)
-	queue := strings.Contains(i.State, "queuing")
-	if active && r.Phase != "active" && r.Phase != "restart_failed" && !(op == "cancel-queue" && queue && r.Phase == "activate") {
+	if active && r.Phase != "active" && r.Phase != "restart_failed" && !(op == "cancel-queue" && queue && (r.Phase == "activate" || r.Phase == "cleanup")) {
 		return domain.TaskRecord{}, runBusy(r)
 	}
 

@@ -187,6 +187,10 @@ func (w *workspace) drawHeader(p *page, margin, width int, c palette) {
 		}
 	}
 	status := w.bar.snapshot.Effective(time.Now())
+	if status.Platform == "authenticated" && status.ComputeBalance == nil && w.report.ComputeBalance != nil {
+		status.ComputeBalance = w.report.ComputeBalance
+		status.ComputeBalanceAt = w.report.ComputeBalanceAt
+	}
 	put(w.screen, margin, 2, width, accountLine(status, w.bar.prefs, width), c.muted)
 }
 

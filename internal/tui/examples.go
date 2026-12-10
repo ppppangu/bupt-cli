@@ -117,7 +117,7 @@ func (w *workspace) integrationExamplesLoader(p *page, browser *exampleBrowser, 
 			if ce != nil {
 				v.facts = append(v.facts, whenError(ce))
 			}
-			v.rows = append(v.rows, sectionHeader("code-base", "接入地址（Base URL）"))
+			v.rows = append(v.rows, sectionHeader("code-base", "接入地址与 Header"))
 			if base != "" {
 				v.rows = append(v.rows, primaryLink("base", "复制 Base URL", base, "bupt api guide", func() { w.copySnippet(base) }))
 			} else {
@@ -128,6 +128,12 @@ func (w *workspace) integrationExamplesLoader(p *page, browser *exampleBrowser, 
 				f = browser.draft(models)
 			} else if ce != nil {
 				f = browser.drafts[browser.model]
+			}
+			if f == nil || (browser.format.id != "json" && browser.format.id != "bupt") {
+				headerSnippet := "Authorization: Bearer ${BUPT_API_KEY}\nContent-Type: application/json"
+				v.rows = append(v.rows, link("header", "复制认证 Header", "Authorization: Bearer $BUPT_API_KEY · Content-Type: application/json", "", func() {
+					w.copySnippet(headerSnippet)
+				}))
 			}
 			v.rows = append(v.rows, sectionHeader("code-config", "示例代码配置"))
 			if len(models) > 0 {
@@ -159,23 +165,22 @@ func (w *workspace) integrationExamplesLoader(p *page, browser *exampleBrowser, 
 				v.rows = append(v.rows, link("format", "示例格式", format.label, "", func() {
 					w.chooseExample("选择示例格式", snippetFormats, browser.format.id, func(c exampleChoice) {
 						browser.format = c
-						if c.id == "json" {
-							*config = false
-						}
 					})
 				}))
 				if format.id != "json" {
-					key := cmp.Or(f.keyName, f.key, "选择或创建密钥")
-					if f.external && format.id != "bupt" {
-						key = "环境变量 BUPT_API_KEY"
-					}
-					envDetail := "切换预览 export API Key 命令"
-					if *config {
-						envDetail = "当前预览导出命令 · 回车切回示例代码"
+					keyLabel := "未选（代码中使用 $BUPT_API_KEY 占位）"
+					if f.key != "" {
+						name := cmp.Or(f.keyName, f.key)
+						if format.id == "bupt" {
+							keyLabel = name + " · 已填入下方 --key"
+						} else {
+							keyLabel = name + " · 已写入下方 export 命令"
+						}
+					} else if f.external && format.id != "bupt" {
+						keyLabel = "环境变量 BUPT_API_KEY"
 					}
 					v.rows = append(v.rows,
-						link("setup", "调用密钥", key, "bupt api key", func() { w.selectTrialKey(p, f, nil, format.id != "bupt") }),
-						link("config", "环境变量配置", envDetail, "", func() { *config = !*config }),
+						link("setup", "调用密钥", keyLabel, "bupt api key", func() { w.selectTrialKey(p, f, nil, format.id != "bupt") }),
 					)
 				}
 				w.trialInputRows(&v, f, nil)
@@ -186,43 +191,27 @@ func (w *workspace) integrationExamplesLoader(p *page, browser *exampleBrowser, 
 					generate = f.model.SimilarityExample
 				}
 				body, err := generate(f.input, format.id, base)
-				if *config && format.id != "json" {
-					hint := "在运行程序的终端配置密钥。"
-					if f.similarity && format.id == "curl" {
-						hint = "curl 取得向量，Python 3 标准库计算余弦相似度。"
-					}
-					if format.id == "python" {
-						hint = "使用 Python 3 标准库，无需安装第三方包。保存为 example.py 后运行 python3 example.py。"
-					}
-					v.facts = append(v.facts, hint)
-					switch {
-					case f.key != "":
-						body = keySetup(w.Config.Selected, format.id != "bupt", f.key)
-						err = nil
-					case f.external && format.id != "bupt":
-						body = "在运行程序的环境中设置 BUPT_API_KEY，值为已授权此模型的完整密钥。"
-						err = nil
-					default:
-						body = "先在「调用密钥」中选择密钥。"
-						err = nil
-					}
-					v.panelTitle = "环境变量配置（导出 API Key）"
-				} else {
-					v.panelTitle = "接入代码 · " + format.label
+				if err == nil {
+					body = embedExampleAuth(w.Config.Selected, format.id, body, f)
 				}
+				v.panelTitle = "接入代码 · " + format.label
 				v.rows = append(v.rows, sectionHeader("code-export", "复制与导出"))
 				if err != nil {
 					v.panel = []string{"补全输入即可预览此格式的代码。"}
 				} else {
 					p.copyText = body
 					v.panel = strings.Split(body, "\n")
-					caption := "代码"
-					if *config {
-						caption = "配置命令"
+					v.rows = append(v.rows,
+						link("copy", "复制代码", "快捷键 c · 复制完整代码", cmd, func() { w.copySnippet(body) }),
+					)
+					if format.id != "json" {
+						envCmd := exampleEnvSnippet(w.Config.Selected, base, format.id, f)
+						v.rows = append(v.rows,
+							link("copy-env", "复制环境变量命令", "export BUPT_BASE_URL / BUPT_API_KEY", "", func() { w.copySnippet(envCmd) }),
+						)
 					}
 					v.rows = append(v.rows,
-						link("copy", "复制"+caption, "快捷键 c · 复制全文", cmd, func() { w.copySnippet(body) }),
-						link("save", "另存"+caption, "快捷键 s · 写入新文件", cmd, func() { w.saveSnippet(body) }),
+						link("save", "另存代码", "快捷键 s · 写入新文件", cmd, func() { w.saveSnippet(body) }),
 					)
 				}
 			}
@@ -256,18 +245,70 @@ func (b *exampleBrowser) draft(models []domain.PortalModel) *trialForm {
 }
 
 func (w *workspace) chooseExample(title string, choices []exampleChoice, selected string, selectChoice func(exampleChoice)) {
+	rowKey := func(id string) string {
+		if id == "" {
+			return "__all__"
+		}
+		return id
+	}
 	w.picker(title, func() content {
 		v := content{}
 		for _, c := range choices {
+			choice := c
 			detail := ""
-			if c.id == selected {
+			if choice.id == selected {
 				detail = "已选"
 			}
-			v.rows = append(v.rows, link(c.id, c.label, detail, "", func() { w.back(); selectChoice(c) }))
+			v.rows = append(v.rows, link(rowKey(choice.id), choice.label, detail, "", func() { w.back(); selectChoice(choice) }))
 		}
 		return v
 	})
 	w.move(slices.IndexFunc(choices, func(c exampleChoice) bool { return c.id == selected }))
+}
+
+func embedExampleAuth(profile, formatID, body string, f *trialForm) string {
+	switch formatID {
+	case "curl":
+		if f.key != "" {
+			name := cmp.Or(f.keyName, f.key)
+			return "# 1. 导出所选密钥「" + name + "」到环境变量（不写死明文）\n" +
+				"export BUPT_API_KEY=\"$(bupt api key export --file - -- " + shellquote.Literal(f.key) + ")\"\n\n" +
+				"# 2. 发起请求（已包含 Authorization 与 Content-Type 请求头）\n" + body
+		}
+		return "# 1. 设置环境变量（替换为你的完整 API Key）\n" +
+			"export BUPT_API_KEY=\"sk-your-api-key\"\n\n" +
+			"# 2. 发起请求（已包含 Authorization 与 Content-Type 请求头）\n" + body
+	case "python":
+		if f.key != "" {
+			name := cmp.Or(f.keyName, f.key)
+			return "# 先在终端执行以导出密钥「" + name + "」：\n" +
+				"#   export BUPT_API_KEY=\"$(bupt api key export --file - -- " + shellquote.Literal(f.key) + ")\"\n\n" + body
+		}
+		return "# 先在终端设置环境变量：\n" +
+			"#   export BUPT_API_KEY=\"sk-your-api-key\"\n\n" + body
+	case "bupt":
+		if f.key != "" {
+			return strings.Replace(body, `--key "${BUPT_KEY_ID:?请设置选中模型的 Key ID}"`, "--key "+shellquote.Arg(f.key), 1)
+		}
+		return body
+	default:
+		return body
+	}
+}
+
+func exampleEnvSnippet(profile, base, formatID string, f *trialForm) string {
+	var lines []string
+	if base != "" && formatID != "bupt" {
+		lines = append(lines, "export BUPT_BASE_URL="+shellquote.Literal(base))
+	}
+	if f.key != "" {
+		lines = append(lines, keySetup(profile, formatID != "bupt", f.key))
+	} else if formatID == "bupt" {
+		lines = append(lines, "export BUPT_PROFILE="+shellquote.Literal(profile), "export BUPT_KEY_ID=\"你的Key_ID\"")
+	} else {
+		lines = append(lines, "export BUPT_API_KEY=\"sk-your-api-key\"")
+	}
+	return strings.Join(lines, "\n")
 }
 
 func keySetup(profile string, exportKey bool, id string) string {

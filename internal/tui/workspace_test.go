@@ -331,14 +331,14 @@ func TestPlannedNavigationTreeThroughTabShell(t *testing.T) {
 			t.Fatal("tab 2 did not land directly on servers")
 		}
 		navPress(w, tcell.KeyRight)
-		if w.current().command != "bupt compute job ls --filter kind=job" {
-			t.Fatalf("Right arrow did not switch to background tasks: %q", w.current().command)
-		}
-		navPress(w, tcell.KeyRight)
 		waitFor(t, w, func() bool { _, ok := objectRow(t, w, "spec/7"); return ok })
 		w.draw()
 		if w.current().key != "spec/7" {
 			t.Fatalf("catalog sub-tab did not focus spec/7: %q", w.current().key)
+		}
+		navPress(w, tcell.KeyRight)
+		if w.current().command != "bupt compute job ls --filter kind=job" {
+			t.Fatalf("Right arrow did not switch to background tasks: %q", w.current().command)
 		}
 		navPress(w, tcell.KeyRight)
 		if _, ok := objectRow(t, w, "group/more"); !ok {

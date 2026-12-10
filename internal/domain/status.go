@@ -10,6 +10,8 @@ type CatalogCounts struct {
 
 type StatusReport struct {
 	ComputeFeatures   map[string]bool `json:"compute_features,omitempty"`
+	ComputeBalance    *float64        `json:"compute_balance,omitempty"`
+	ComputeBalanceAt  string          `json:"compute_balance_at,omitempty"`
 	API               PortalSummary   `json:"api"`
 	Catalog           *CatalogCounts  `json:"last_catalog,omitempty"`
 	SnapshotAvailable bool            `json:"snapshot_available"`

@@ -37,6 +37,9 @@ func (w *workspace) portalPage(section, title, cmd string, extra map[string]any)
 		return
 	}
 	switch section {
+	case "account":
+		w.accountDetailPage()
+		return
 	case "usage":
 		days, _ := extra["days"].(int)
 		if days == 0 {
@@ -182,12 +185,32 @@ func (w *workspace) portalContent(section, cmd string, page domain.PortalPage) c
 			idLabel, id = "学工号", number
 		}
 		v.rows = append(v.rows,
-			sectionHeader("acc-info", "校园身份与额度"),
-			info(idLabel, id), info("姓名", a.Name), info("余额（积分）", domain.FormatPoints(a.Balance)),
+			sectionHeader("acc-info", "校园身份"),
+			info(idLabel, id), info("姓名", a.Name),
 		)
 		if a.College != "" {
 			v.rows = append(v.rows, info("院系", a.College))
 		}
+		apiDetail := domain.FormatPoints(a.Balance) + " 积分"
+		if a.FreeQuota != nil {
+			apiDetail += "（免费额度 " + domain.FormatPoints(a.FreeQuota) + " 积分 · 用于大模型 API 调用）"
+		} else {
+			apiDetail += "（用于大模型 API 调用）"
+		}
+		compBal, compAt := w.effectiveComputeBalance()
+		compDetail := "暂未读取（进入算力服务器或按 r 刷新）"
+		if compBal != nil {
+			compDetail = domain.FormatPoints(compBal) + " 积分（用于 GPU/CPU 服务器计费"
+			if compAt != "" {
+				compDetail += " · 截至 " + compAt
+			}
+			compDetail += "）"
+		}
+		v.rows = append(v.rows,
+			sectionHeader("acc-points", "两类积分余额（独立账户、不互通）"),
+			info("大模型 API 积分", apiDetail),
+			info("算力服务器积分", compDetail),
+		)
 		if a.ConsentRequired && (w.Cached || !w.bar.snapshot.Effective(time.Now()).ConsentRequired) {
 			v.rows = append(v.rows, sectionHeader("acc-todo", "待处理"), navLink("agreement", "阅读待确认的服务协议", "", "bupt agreement", func() {
 				w.reviewRequiredAgreement(w.current())
@@ -242,7 +265,13 @@ func (w *workspace) modelDetail(initial domain.PortalModel) {
 		)
 		var actions []row
 		if t, err := domain.TrialFor(m); err == nil {
-			tryRow := primaryLink("try", "开始对话与调试", capability+" · 立即进入交互台", "bupt help api model invoke --all", func() {
+			tryTitle := "开始对话与调试"
+			tryDetail := capability + " · 进入多轮流式对话台"
+			if t.Kind != "chat" {
+				tryTitle = "直接在线调用"
+				tryDetail = capability + " · 直接请求网关并查看返回结果"
+			}
+			tryRow := primaryLink("try", tryTitle, tryDetail, "bupt help api model invoke --all", func() {
 				f := w.modelPlayground(m, t)
 				if createdKey != "" {
 					f.key = createdKey
@@ -626,4 +655,81 @@ func (w *workspace) revealCreatedKey(origin *page, id string) {
 		return content{facts: lines, rows: []row{link("copy", "复制密钥", "", "", func() { w.screen.SetClipboard([]byte(secret)); w.notice = "已向终端请求复制密钥" }), link("done", "完成", "", "", w.back)}}
 	})
 	w.popup(p)
+}
+
+func (w *workspace) effectiveComputeBalance() (*float64, string) {
+	s := w.bar.snapshot.Effective(time.Now())
+	if s.Platform == "authenticated" && s.ComputeBalance != nil {
+		return s.ComputeBalance, s.ComputeBalanceAt
+	}
+	if w.report.ComputeBalance != nil {
+		return w.report.ComputeBalance, w.report.ComputeBalanceAt
+	}
+	return nil, ""
+}
+
+func parseComputeBalanceFromJSON(raw json.RawMessage) (*float64, string) {
+	var doc struct {
+		Items []map[string]any `json:"items"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return nil, ""
+	}
+	for _, item := range doc.Items {
+		val, ok := item["balance"]
+		if !ok || val == nil {
+			continue
+		}
+		n, err := strconv.ParseFloat(strings.TrimSpace(fmt.Sprint(val)), 64)
+		if err != nil {
+			continue
+		}
+		at, _ := item["createdAt"].(string)
+		return &n, strings.TrimSpace(at)
+	}
+	return nil, ""
+}
+
+func (w *workspace) accountDetailPage() {
+	p := &page{title: "校园账号详情", command: "bupt account", queryMethod: "portal.read"}
+	p.load = func(ctx context.Context) (func() content, error) {
+		fresh := ctx.Value(manualRefresh{}) == true && !w.Cached
+		var data domain.PortalPage
+		err := w.Backend.Call(ctx, "portal.read", map[string]any{"section": "account", "cached": w.Cached, "refresh": fresh}, &data)
+		if err != nil {
+			return nil, err
+		}
+		var compBal *float64
+		var compAt string
+		if !w.Cached {
+			if enabled, known := w.report.ComputeFeatures["billing"]; !known || enabled {
+				var raw json.RawMessage
+				bctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+				berr := w.Backend.Call(bctx, "compute.read", map[string]any{"section": "billing.history", "page": 1, "limit": 1, "cached": false}, &raw)
+				cancel()
+				if berr == nil {
+					compBal, compAt = parseComputeBalanceFromJSON(raw)
+				}
+			}
+		}
+		return func() content {
+			if compBal != nil {
+				w.report.ComputeBalance = compBal
+				w.report.ComputeBalanceAt = compAt
+			}
+			v := w.portalContent("account", "bupt account", data)
+			v.rows = append(v.rows,
+				sectionHeader("acc-links", "相关入口"),
+				navLink("open-billing", "查看两类积分账单与消费明细", "分别核对大模型 Token 消耗与算力服务器流水", "bupt api usage", func() {
+					if len(w.tabs) > 0 {
+						w.switchTab(tabUsage)
+					} else {
+						w.usagePage(7)
+					}
+				}),
+			)
+			return v
+		}, nil
+	}
+	w.push(p)
 }

@@ -81,7 +81,7 @@ func TrialFor(m PortalModel) (ModelTrial, error) {
 			t.Title = "解释网络概念"
 			question = "用一句话解释 TCP 为什么需要确认。"
 		}
-		t.Sample = TrialInput{Texts: []string{question}, MaxTokens: 1024}
+		t.Sample = TrialInput{Texts: []string{question}, MaxTokens: 2048}
 	case "embedding":
 		t.Title = "比较两句话的语义"
 		texts := []string{"图书馆何时闭馆？", "我想知道图书馆的开放时间。"}
@@ -216,10 +216,10 @@ func (m PortalModel) TrialRequest(in TrialInput) (TrialRequest, error) {
 		}
 		n := in.MaxTokens
 		if n == 0 {
-			n = 1024
+			n = 2048
 		}
-		if n < 1 || n > 4096 {
-			return r, E("INVALID_TRIAL_INPUT", "试用的输出上限为 1 至 4096 Token。")
+		if n < 1 || n > 8192 {
+			return r, E("INVALID_TRIAL_INPUT", "试用的输出上限为 1 至 8192 Token。")
 		}
 		r.Path = "/chat/completions"
 		r.Body["messages"] = msgs

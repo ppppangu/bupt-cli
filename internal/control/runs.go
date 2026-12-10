@@ -991,11 +991,6 @@ func (c *Controller) advanceRun(ctx context.Context, id string) (bool, error) {
 			r, _ = c.Store.GetRun(r.ID)
 		}
 	}
-	if r.Phase == "cleanup" && r.InstanceID != "" {
-		if err := c.reconcileAllocatingTasks(r); err != nil {
-			return false, err
-		}
-	}
 	if r.Kind == "job" && r.InstanceID != "" && (r.Phase == "cleanup" || r.Phase == "active") {
 		if r.Phase == "cleanup" && r.ExitCode == nil {
 			if observed, err := c.invokeJob(ctx, r, "cancel"); err == nil && observed.ExitCode != nil && (observed.State == "complete" || observed.State == "failed") {
@@ -1318,6 +1313,9 @@ func (c *Controller) cleanupRun(ctx context.Context, r domain.Run, i domain.Inst
 	if strings.Contains(i.State, "queuing") {
 		_, _, e := c.runPhase(ctx, r, "cancel-queue", "cancel-queue", target)
 		return false, e
+	}
+	if err := c.reconcileAllocatingTasks(r); err != nil {
+		return false, err
 	}
 	stopped := i.State == "stopped" || i.State == "approved" || i.State == "pending_approval"
 	if !stopped {

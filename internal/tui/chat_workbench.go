@@ -371,6 +371,9 @@ func (cw *chatWorkbench) invokeStreamOrUnary(ctx context.Context, w *workspace, 
 	}
 	var res domain.TrialResult
 	err = w.Backend.Call(ctx, "portal.trial", params, &res)
+	if err != nil && len(params.Input.Messages) > 1 && errorCode(err) == "INVALID_TRIAL_INPUT" {
+		return domain.TrialResult{}, domain.E("CONTROLLER_OUTDATED", "本机后台控制器版本较旧，尚不支持多轮对话上下文；请先执行 bupt agent stop && bupt agent install 后重试。")
+	}
 	return res, err
 }
 
@@ -666,10 +669,10 @@ func (cw *chatWorkbench) handleBrowseKey(w *workspace, e *tcell.EventKey) bool {
 			})
 			return true
 		case 'x':
-			w.edit("输出上限（1 至 4096 Token）", strconv.Itoa(cw.form.input.MaxTokens), func(raw string) error {
+			w.edit("输出上限（1 至 8192 Token）", strconv.Itoa(cw.form.input.MaxTokens), func(raw string) error {
 				n, err := strconv.Atoi(strings.TrimSpace(raw))
-				if err != nil || n < 1 || n > 4096 {
-					return fmt.Errorf("请填写 1 至 4096 的整数")
+				if err != nil || n < 1 || n > 8192 {
+					return fmt.Errorf("请填写 1 至 8192 的整数")
 				}
 				cw.form.input.MaxTokens = n
 				w.saveModelDraft(cw.form)

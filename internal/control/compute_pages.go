@@ -132,7 +132,16 @@ func (c *Controller) computeRead(ctx context.Context, profile string, p Params) 
 	if !p.Has("limit") {
 		limit = 25
 	}
-	return service.ComputePage(ctx, section, page, limit, p.String("group_id"))
+	res, err := service.ComputePage(ctx, section, page, limit, p.String("group_id"))
+	if err == nil && section == "billing.history" && page == 1 {
+		if bal, at := extractComputeBalance(res); bal != nil {
+			c.accountTicket(profile).computeBalance("", bal, at)
+			if c.Vault != nil {
+				_ = c.Vault.Put(c.portalNamespace(profile)+"compute-balance", observedComputeBalance{Balance: bal, At: at, SavedAt: time.Now().UTC()})
+			}
+		}
+	}
+	return res, err
 }
 
 // A project can carry old and current roles simultaneously. Prefer active
